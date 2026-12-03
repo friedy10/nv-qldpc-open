@@ -130,8 +130,92 @@ def per_iteration(key, unit, scale, title, subtitle, name):
     save(fig, name)
 
 
+def circuit_level():
+    path = os.path.join(RESULTS, "circuit_level.json")
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        data = json.load(f)
+    rows = [r for r in data["rows"] if r["decoder"].startswith("BP + OSD-CS")]
+    decoder = rows[0]["decoder"]
+    codes = []
+    for r in rows:
+        if r["code"] not in codes:
+            codes.append(r["code"])
+
+    fig, axes = plt.subplots(1, len(codes), figsize=(2.3 * len(codes) + 0.6, 3.9), sharey=True)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.72, bottom=0.25, wspace=0.12)
+    floor = min(r["ours_failures"] / r["shots"] for r in rows if r["ours_failures"]) / 2
+    for ax, code in zip(axes, codes):
+        points = [r for r in rows if r["code"] == code]
+        ps = [r["p"] for r in points if r["ours_failures"]]
+        ax.plot(ps, [r["ours_failures"] / r["shots"] for r in points if r["ours_failures"]],
+                color=OURS, linewidth=2, marker="o", markersize=5, zorder=3)
+        ref = [r for r in points if r.get("reference_failures")]
+        ax.plot([r["p"] for r in ref], [r["reference_failures"] / r["shots"] for r in ref],
+                linestyle="none", marker="o", markersize=11, markerfacecolor="none",
+                markeredgecolor=REFERENCE, markeredgewidth=1.8, zorder=4)
+        ax.set_yscale("log")
+        ax.set_xscale("log")
+        ax.set_ylim(floor, 1.0)
+        ticks = sorted({r["p"] for r in rows})
+        ax.set_xlim(ticks[0] / 1.4, ticks[-1] * 1.4)
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{t:g}" for t in ticks], fontsize=8.5, rotation=45)
+        ax.minorticks_off()
+        ax.set_title(code.replace("BB ", "bicycle "), fontsize=10, color=INK_SECONDARY, loc="left")
+        ax.grid(axis="x", visible=False)
+    axes[0].set_ylabel("logical error rate (whole run)")
+    fig.text(0.53, 0.07, "physical error rate p", ha="center", color=INK_SECONDARY)
+    fig.legend(handles=[
+        Line2D([], [], color=OURS, linewidth=2, marker="o", markersize=5, label=NAMES["ours"]),
+        Line2D([], [], linestyle="none", marker="o", markersize=11, markerfacecolor="none",
+               markeredgecolor=REFERENCE, markeredgewidth=1.8, label=NAMES["reference"]),
+    ], loc="lower right", ncol=2, fontsize=9.5, bbox_to_anchor=(0.99, 0.0))
+    titled(fig, f"Circuit-level noise: {decoder}",
+           "Memory experiments simulated with Stim (d rounds for the surface code; 6 and 12 "
+           "rounds for the bicycle codes),\ndecoded on the detector error model. Points with "
+           "no failures are omitted. Both decoders see the same shots.")
+    save(fig, "circuit_level.png")
+
+    # End-to-end decode time per shot at one representative noise level.
+    p = 0.001
+    fig, ax = plt.subplots(figsize=(10.2, 4.4))
+    fig.subplots_adjust(left=0.08, right=0.99, top=0.74, bottom=0.22)
+    picked = [r for r in data["rows"] if r["p"] == p and "reference_seconds" in r]
+    if not picked:
+        plt.close(fig)
+        return
+    width = 0.36
+    top = max(max(r["ours_seconds"], r["reference_seconds"]) / r["shots"] for r in picked) * 1e3
+    for i, r in enumerate(picked):
+        for offset, key, color in ((-0.5, "ours_seconds", OURS), (0.5, "reference_seconds",
+                                                                   REFERENCE)):
+            v = r[key] / r["shots"] * 1e3
+            x = i + offset * (width + 0.03)
+            ax.bar(x, v, width=width, color=color, zorder=3)
+            ax.text(x, v * 1.08, f"{v:.2g}", ha="center", va="bottom", fontsize=8, color=INK)
+    ax.set_xticks(range(len(picked)))
+    ax.set_xticklabels([f"{r['code'].replace('surface ', '').replace('BB ', '')}\n"
+                        f"{r['decoder'].replace('BP + ', '')}" for r in picked], fontsize=8)
+    ax.set_yscale("log")
+    ax.set_ylim(min(min(r["ours_seconds"], r["reference_seconds"]) / r["shots"]
+                    for r in picked) * 1e3 / 2, top * 2.5)
+    ax.set_ylabel("milliseconds per shot (log scale)")
+    ax.grid(axis="x", visible=False)
+    ax.tick_params(length=0)
+    fig.legend(handles=[Patch(color=OURS, label=NAMES["ours"]),
+                        Patch(color=REFERENCE, label=NAMES["reference"])],
+               loc="lower center", ncol=2, fontsize=9.5, bbox_to_anchor=(0.5, 0.0))
+    titled(fig, f"Circuit-level decode time per shot at p = {p}",
+           "Whole decode_batch call including BP on the GPU, OSD on the CPU and Python "
+           "conversion,\ndivided by shots. d=3/5/7 are surface codes. Lower is better.")
+    save(fig, "circuit_level_time.png")
+
+
 def main():
     logical_error_rate()
+    circuit_level()
     per_iteration("batch_per_iteration", "milliseconds", 1e3,
                   "GPU time per BP iteration, batch of 10,000 syndromes",
                   "Slope of decode time against iteration count, so fixed per-call overhead "

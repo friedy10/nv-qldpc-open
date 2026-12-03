@@ -239,6 +239,7 @@ int main(void) {
 Measured against the `nv-qldpc-decoder` plugin of `cudaq-qec` 0.4.0.post1 on
 one NVIDIA A30X GPU, with both libraries driven through their Python APIs.
 These are results for the codes and settings below, not a general claim.
+Code-capacity results come first, then circuit-level noise.
 
 ### Decoding quality
 
@@ -294,11 +295,79 @@ Batched decoding is faster per iteration on all three codes. One syndrome at
 a time, min-sum is faster and sum-product is slower per iteration than the
 reference.
 
+### Circuit-level noise
+
+![Logical error rate under circuit-level noise for both decoders](docs/figures/circuit_level.png)
+
+Memory experiments simulated with [Stim](https://github.com/quantumlib/Stim)
+and decoded on their detector error models: rotated surface codes at
+distance 3, 5 and 7 (d rounds, Stim's built-in circuits), and the [[72,12,6]]
+and [[144,12,12]] bivariate bicycle codes (6 and 12 rounds). Both families
+use the same noise model at strength p: depolarizing after every gate, flips
+after reset and before measurement, and depolarizing on data qubits at the
+start of each round. Decoding uses min-sum BP (scale 0.625, 50 iterations) with
+OSD, priors from the error model, and both decoders see the same shots.
+
+Failures (nv-qldpc-open / nv-qldpc-decoder), whole run:
+
+| Code | Shots | Decoder | p = 0.0005 | p = 0.001 | p = 0.002 | p = 0.003 |
+|---|---|---|---|---|---|---|
+| surface d=3 | 50,000 | OSD-0 | 47 / 47 | 130 / 130 | 200 / 200 | 341 / 341 |
+| surface d=3 | 50,000 | OSD-CS(10) | 30 / 30 | 103 / 103 | 148 / 147 | 249 / 248 |
+| surface d=5 | 50,000 | OSD-0 | 2 / 2 | 14 / 14 | 67 / 67 | 234 / 233 |
+| surface d=5 | 50,000 | OSD-CS(10) | 0 / 0 | 6 / 6 | 25 / 25 | 114 / 114 |
+| surface d=7 | 50,000 | OSD-0 | 1 / 1 | 1 / 1 | 27 / 27 | 105 / 104 |
+| surface d=7 | 50,000 | OSD-CS(10) | 0 / 0 | 0 / 0 | 11 / 11 | 45 / 45 |
+| BB [[72,12,6]] | 20,000 | OSD-0 | 54 / 54 | 269 / 269 | 1691 / 1691 | 4539 / 4539 |
+| BB [[72,12,6]] | 20,000 | OSD-CS(10) | 17 / 17 | 115 / 116 | 928 / 931 | 3015 / 3014 |
+| BB [[144,12,12]] | 5,000 | OSD-0 | 0 / 0 | 10 / 10 | 152 / 152 | 1060 / 1060 |
+| BB [[144,12,12]] | 5,000 | OSD-CS(10) | 0 / 0 | 2 / 2 | 57 / 57 | 647 / 647 |
+
+Across all 40 points, 12 shots failed only with nv-qldpc-open and 11 only
+with the reference, out of 1.4 million decoded; the totals agree to within a
+few shots everywhere. On the surface codes all 4 one-sided failures are
+ours. A likely cause, not yet tested, is OSD scoring: nv-qldpc-open ranks
+candidates by log((1-p)/p) and the reference by -log p, which can break
+near-ties differently when the priors are uneven, as they are here.
+Separately, Roffe's [`ldpc`](https://github.com/quantumgizmos/ldpc) BP+OSD
+failed on exactly the same shots as nv-qldpc-open on 300 [[72,12,6]] shots
+at p = 0.001 and 0.003.
+
+The bicycle-code circuits use a simple sequential schedule (all X-check
+CNOTs, then all Z-check CNOTs), not the depth-optimised schedule from the
+literature, so their absolute error rates are higher than published results
+for these codes. They are a fair comparison of the two decoders, not of the
+codes.
+
+![Decode time per shot under circuit-level noise](docs/figures/circuit_level_time.png)
+
+End-to-end time per shot at p = 0.001, including BP on the GPU, OSD on the
+CPU and Python conversion:
+
+| Code | Decoder | ms per shot, ours / original | Speed-up |
+|---|---|---|---|
+| surface d=3 | OSD-0 | 0.00207 / 0.0217 | 10.5× |
+| surface d=3 | OSD-CS(10) | 0.00136 / 0.0216 | 15.9× |
+| surface d=5 | OSD-0 | 0.016 / 0.138 | 8.6× |
+| surface d=5 | OSD-CS(10) | 0.0261 / 0.137 | 5.3× |
+| surface d=7 | OSD-0 | 0.118 / 0.508 | 4.3× |
+| surface d=7 | OSD-CS(10) | 0.156 / 0.534 | 3.4× |
+| BB [[72,12,6]] | OSD-0 | 0.924 / 1.84 | 2.0× |
+| BB [[72,12,6]] | OSD-CS(10) | 1.02 / 1.88 | 1.8× |
+| BB [[144,12,12]] | OSD-0 | 7.68 / 16 | 2.1× |
+| BB [[144,12,12]] | OSD-CS(10) | 15.1 / 18.3 | 1.2× |
+
+nv-qldpc-open is faster on every surface-code and [[72,12,6]] point. On
+[[144,12,12]] with combination sweep it is about level at low noise and up to
+15% slower at p = 0.002 and 0.003, where nearly every shot goes to OSD and
+OSD runs on the CPU here.
+
 ### Reproducing
 
 ```sh
 python3 benchmarks/logical_error_rate.py 200000 cuda benchmarks/results/logical_error_rate.json
 python3 benchmarks/speed.py benchmarks/results/speed.json
+python3 benchmarks/circuit_level.py 5000 benchmarks/results/circuit_level.json   # needs stim
 python3 benchmarks/plot.py          # needs matplotlib; writes docs/figures/
 ```
 
