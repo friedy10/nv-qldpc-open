@@ -1,32 +1,68 @@
 # nv-qldpc-open
 
-An open BP+OSD decoder for (quantum) LDPC codes with a CPU backend and a
-batched CUDA backend. C++17 core, C API, and a NumPy/ctypes Python wrapper
-(`qldpc`).
+An open-source BP+OSD decoder for quantum LDPC codes, with a CPU backend and
+a batched CUDA backend. It is an independent implementation, containing no
+NVIDIA code, of the behaviour of the closed-source `nv-qldpc-decoder` plugin
+in NVIDIA's `cudaq-qec`. C++17 core, C API, and a NumPy Python wrapper.
 
-Option names and BP behaviour follow the `nv-qldpc-decoder` plugin of
-`cudaq-qec`. On the surface codes covered by `tests/compare_cudaq.py`, BP
-returns the same errors and convergence flags as that plugin; OSD returns a
-valid solution that can differ from the plugin's (see [Algorithm](#algorithm)).
+## Results at a glance
 
-## Build
+All comparisons are against `nv-qldpc-decoder` from `cudaq-qec` 0.4.0.post1,
+on one NVIDIA A30X GPU, with both decoders given the same shots.
 
-Requirements: CMake 3.18+, a C++17 compiler, Python 3 with NumPy for the
-wrapper and tests, and optionally the CUDA toolkit.
+| Question | Answer | Evidence |
+|---|---|---|
+| Same answers? | **BP: yes, shot for shot.** BP+OSD: same failure counts to within a few shots; in the circuit-level runs 23 of 1.4 million decodes differ, 12 against us and 11 against the reference. | [Accuracy](#accuracy) |
+| Faster on the GPU? | **Batched: 3.2–5.5× less GPU time per BP iteration.** One syndrome at a time: min-sum 2.2–2.4× less, sum-product 1.2–1.3× *more*. | [GPU speed](#gpu-speed) |
+| Faster end to end? | **1.2–16× on circuit-level problems at p = 0.001**, including OSD and Python overhead. | [End-to-end speed](#end-to-end-speed) |
+| Where is it worse? | Single-syndrome sum-product (above), and up to 18% slower on the largest code with combination-sweep OSD at high noise, because OSD runs on the CPU. | [End-to-end speed](#end-to-end-speed) |
+
+![Logical error rate under circuit-level noise for both decoders](docs/figures/circuit_level.png)
+
+### What was tested, and what was not
+
+- **Tested:** two BP methods, OSD-0 and combination-sweep OSD, on surface
+  codes from d = 3 to 31 and the [[72,12,6]] and [[144,12,12]] bivariate
+  bicycle codes, under code-capacity and circuit-level noise, about 3.8
+  million decodes in total. Exhaustive OSD was compared only on small
+  surface codes.
+- **Cross-checked:** on 300 circuit-level shots, Roffe's open-source
+  [`ldpc`](https://github.com/quantumgizmos/ldpc) BP+OSD failed on exactly the
+  same shots as this library.
+- **Not tested:** GPUs other than the A30X, codes larger than
+  1,728 × 67,104, memory use, and comparison with newer decoders (BP+LSD,
+  Relay-BP).
+- **Bicycle-code circuits are not the optimised ones.** They use a simple
+  sequential schedule, so their absolute error rates are worse than published
+  results. They are a fair test of the two decoders, not of the codes.
+- **Missing features:** the reference's LLR-history output, its OSD early-exit
+  option, async decoding, and use as a `cudaq-qec` plugin.
+
+### Check it yourself
 
 ```sh
-cmake -S . -B build            # add -DQLDPC_CUDA=ON to require CUDA, OFF to skip it
-cmake --build build -j
-python3 tests/test_decoder.py
+cmake -S . -B build && cmake --build build -j && python3 tests/test_decoder.py
+python3 tests/compare_cudaq.py                 # agreement with the reference; needs cudaq-qec and a GPU
+python3 benchmarks/circuit_level.py 500        # quick circuit-level run; needs stim
 ```
 
-CUDA is picked up automatically when `nvcc` is on `PATH`. The shared library
-is written to `python/qldpc/`, where the Python package loads it from. Set
-`QLDPC_LIB` to load a library from somewhere else.
+`tests/test_decoder.py` needs only NumPy and covers both backends, including
+exhaustive OSD against brute force. `compare_cudaq.py` needs `cudaq-qec`;
+`circuit_level.py` prints the reference's results next to ours when
+`cudaq-qec` is installed, and ours alone otherwise.
+[Reproducing](#reproducing) lists the full benchmark commands.
 
-## Usage
+## Quick start
 
-Add `python/` to `PYTHONPATH` (or `sys.path`), then:
+Requirements: CMake 3.18+, a C++17 compiler, Python 3 with NumPy, and
+optionally the CUDA toolkit (picked up when `nvcc` is on `PATH`).
+
+```sh
+cmake -S . -B build            # -DQLDPC_CUDA=ON to require CUDA, OFF to skip it
+cmake --build build -j
+```
+
+The library is written to `python/qldpc/`. Add `python/` to `PYTHONPATH`, then:
 
 ```python
 import numpy as np
@@ -38,19 +74,128 @@ H = np.array([[1, 1, 0, 0, 0],
               [0, 0, 1, 1, 0],
               [0, 0, 0, 1, 1]], dtype=np.uint8)
 
-decoder = qldpc.Decoder(H, error_rate=0.05, bp_method="min_sum")
+decoder = qldpc.Decoder(H, error_rate=0.05, bp_method="min_sum", use_osd=True,
+                        device="cuda" if qldpc.cuda_available() else "cpu")
 
-error = np.array([0, 0, 1, 0, 0], dtype=np.uint8)
-syndrome = (H @ error) % 2
-
+syndrome = (H @ np.array([0, 0, 1, 0, 0])) % 2
 result = decoder.decode(syndrome)
 print(result.errors)      # [0 0 1 0 0]
-print(result.converged)   # True  -> BP alone reproduced the syndrome
-print(result.iterations)  # 1
+print(result.converged)   # True: BP alone reproduced the syndrome
 ```
 
-`decode` takes one syndrome of length `m`; `decode_batch` takes a `(batch, m)`
-array. Both return a `DecodeResult(errors, converged, iterations)`.
+`decode` takes one syndrome; `decode_batch` takes a `(batch, m)` array. Both
+return `DecodeResult(errors, converged, iterations)`. More in
+[Examples](#examples).
+
+## Evidence
+
+### Accuracy
+
+**Circuit-level noise.** Memory experiments simulated with
+[Stim](https://github.com/quantumlib/Stim) and decoded on their detector error
+models: rotated surface codes at d = 3, 5, 7 (d rounds, Stim's built-in
+circuits) and the [[72,12,6]] and [[144,12,12]] bicycle codes (6 and 12
+rounds). Both families use the same noise at strength p: depolarizing after
+every gate, flips after reset and before measurement, and depolarizing on data
+qubits each round. Min-sum BP (scale 0.625, 50 iterations) with OSD.
+
+Failures over the whole run, nv-qldpc-open / reference:
+
+| Code | Shots | OSD | p = 0.0005 | p = 0.001 | p = 0.002 | p = 0.003 |
+|---|---|---|---|---|---|---|
+| surface d=3 | 50,000 | OSD-0 | 47 / 47 | 130 / 130 | 200 / 200 | 341 / 341 |
+| surface d=3 | 50,000 | CS(10) | 30 / 30 | 103 / 103 | 148 / 147 | 249 / 248 |
+| surface d=5 | 50,000 | OSD-0 | 2 / 2 | 14 / 14 | 67 / 67 | 234 / 233 |
+| surface d=5 | 50,000 | CS(10) | 0 / 0 | 6 / 6 | 25 / 25 | 114 / 114 |
+| surface d=7 | 50,000 | OSD-0 | 1 / 1 | 1 / 1 | 27 / 27 | 105 / 104 |
+| surface d=7 | 50,000 | CS(10) | 0 / 0 | 0 / 0 | 11 / 11 | 45 / 45 |
+| [[72,12,6]] | 20,000 | OSD-0 | 54 / 54 | 269 / 269 | 1691 / 1691 | 4539 / 4539 |
+| [[72,12,6]] | 20,000 | CS(10) | 17 / 17 | 115 / 116 | 928 / 931 | 3015 / 3014 |
+| [[144,12,12]] | 5,000 | OSD-0 | 0 / 0 | 10 / 10 | 152 / 152 | 1060 / 1060 |
+| [[144,12,12]] | 5,000 | CS(10) | 0 / 0 | 2 / 2 | 57 / 57 | 647 / 647 |
+
+On the surface codes, all 4 one-sided failures are ours. A likely cause, not
+yet tested, is OSD scoring: this library ranks candidates by log((1-p)/p) and
+the reference by -log p, which can break near-ties differently when priors
+are uneven, as they are in circuit-level error models.
+
+**Code-capacity noise.** The [[144,12,12]] code under independent Z errors,
+200,000 shots per point.
+
+![Logical error rate of the [[144,12,12]] code for both decoders](docs/figures/logical_error_rate.png)
+
+| p | Decoder | nv-qldpc-open | Reference | Shots only one failed (open / reference) |
+|---|---|---|---|---|
+| 0.04 | BP only | 6.62% | 6.62% | 0 / 0 |
+| 0.04 | BP + OSD-0 | 2.73% | 2.73% | 0 / 1 |
+| 0.04 | BP + OSD-CS(10) | 1.07% | 1.07% | 3 / 3 |
+| 0.06 | BP only | 25.61% | 25.61% | 0 / 0 |
+| 0.06 | BP + OSD-0 | 12.97% | 12.97% | 0 / 0 |
+| 0.06 | BP + OSD-CS(10) | 8.13% | 8.13% | 3 / 2 |
+| 0.08 | BP only | 55.53% | 55.53% | 0 / 0 |
+| 0.08 | BP + OSD-0 | 37.10% | 37.10% | 0 / 0 |
+| 0.08 | BP + OSD-CS(10) | 28.56% | 28.55% | 7 / 2 |
+| 0.10 | BP only | 80.37% | 80.37% | 0 / 0 |
+| 0.10 | BP + OSD-0 | 65.40% | 65.40% | 0 / 0 |
+| 0.10 | BP + OSD-CS(10) | 56.92% | 56.92% | 6 / 13 |
+
+The reference's own OSD results vary by a few shots between runs, so
+differences of this size are within its run-to-run variation.
+
+### GPU speed
+
+Each decoder runs a fixed number of BP iterations (1, 10, 20, 40) and a line
+is fitted to decode time. The slope is GPU work per iteration; the intercept
+is fixed per-call cost. Comparing slopes keeps the two Python APIs' different
+overheads out of the result.
+
+![GPU time per BP iteration for a batch of 10,000 syndromes](docs/figures/speed_batch.png)
+
+![GPU time per BP iteration when decoding one syndrome at a time](docs/figures/speed_single.png)
+
+| Code (checks × bits) | BP | Batch of 10,000: ms/iteration (open / ref) | One syndrome: µs/iteration (open / ref) | One syndrome: fixed µs/call (open / ref) |
+|---|---|---|---|---|
+| [[144,12,12]] (72 × 144) | min-sum | 0.38 / 1.68 | 2.4 / 5.4 | 51 / 50 |
+| [[144,12,12]] (72 × 144) | sum-product | 0.58 / 1.83 | 6.8 / 5.2 | 62 / 50 |
+| surface d=21 (420 × 841) | min-sum | 1.42 / 7.84 | 4.6 / 11.2 | 51 / 65 |
+| surface d=21 (420 × 841) | sum-product | 2.13 / 9.00 | 11.5 / 9.5 | 53 / 65 |
+| surface d=31 (930 × 1861) | min-sum | 3.29 / 16.29 | 9.6 / 20.8 | 56 / 85 |
+| surface d=31 (930 × 1861) | sum-product | 4.81 / 19.44 | 21.3 / 16.7 | 55 / 86 |
+
+### End-to-end speed
+
+Whole `decode_batch` calls on the circuit-level problems at p = 0.001,
+including BP on the GPU, OSD on the CPU and Python conversion.
+
+![Decode time per shot under circuit-level noise](docs/figures/circuit_level_time.png)
+
+| Code | OSD | ms per shot (open / ref) | Speed-up |
+|---|---|---|---|
+| surface d=3 | OSD-0 | 0.00207 / 0.0217 | 10.5× |
+| surface d=3 | CS(10) | 0.00136 / 0.0216 | 15.9× |
+| surface d=5 | OSD-0 | 0.016 / 0.138 | 8.6× |
+| surface d=5 | CS(10) | 0.0261 / 0.137 | 5.3× |
+| surface d=7 | OSD-0 | 0.118 / 0.508 | 4.3× |
+| surface d=7 | CS(10) | 0.156 / 0.534 | 3.4× |
+| [[72,12,6]] | OSD-0 | 0.924 / 1.84 | 2.0× |
+| [[72,12,6]] | CS(10) | 1.02 / 1.88 | 1.8× |
+| [[144,12,12]] | OSD-0 | 7.68 / 16 | 2.1× |
+| [[144,12,12]] | CS(10) | 15.1 / 18.3 | 1.2× |
+
+At p = 0.002 and 0.003, [[144,12,12]] with combination sweep is 8% and 18%
+slower than the reference: nearly every shot goes to OSD, which runs on the
+CPU here. Every other configuration at every noise level is faster.
+
+### Reproducing
+
+```sh
+python3 benchmarks/circuit_level.py 5000 benchmarks/results/circuit_level.json   # needs stim
+python3 benchmarks/logical_error_rate.py 200000 cuda benchmarks/results/logical_error_rate.json
+python3 benchmarks/speed.py benchmarks/results/speed.json
+python3 benchmarks/plot.py      # needs matplotlib; redraws docs/figures/ from the JSON
+```
+
+The raw results behind every table and figure are in `benchmarks/results/`.
 
 ## Examples
 
@@ -234,150 +379,10 @@ int main(void) {
   block per syndrome. Codes with more than 16,384 checks or variables use one
   launch per iteration instead.
 
-## Benchmarks
-
-Measured against the `nv-qldpc-decoder` plugin of `cudaq-qec` 0.4.0.post1 on
-one NVIDIA A30X GPU, with both libraries driven through their Python APIs.
-These are results for the codes and settings below, not a general claim.
-Code-capacity results come first, then circuit-level noise.
-
-### Decoding quality
-
-![Logical error rate of the [[144,12,12]] code for both decoders](docs/figures/logical_error_rate.png)
-
-The [[144,12,12]] bivariate bicycle code under independent Z errors, decoded
-from the X-check syndrome with min-sum BP (scale 0.625, 50 iterations) and
-200,000 shots per point. Both decoders see the same shots. A shot fails when
-the answer does not reproduce the syndrome or is off by a logical operator.
-
-| p | Decoder | nv-qldpc-open | nv-qldpc-decoder | Shots where only one failed (open / reference) |
-|---|---|---|---|---|
-| 0.04 | BP only | 6.62% | 6.62% | 0 / 0 |
-| 0.04 | BP + OSD-0 | 2.73% | 2.73% | 0 / 1 |
-| 0.04 | BP + OSD-CS(10) | 1.07% | 1.07% | 3 / 3 |
-| 0.06 | BP only | 25.61% | 25.61% | 0 / 0 |
-| 0.06 | BP + OSD-0 | 12.97% | 12.97% | 0 / 0 |
-| 0.06 | BP + OSD-CS(10) | 8.13% | 8.13% | 3 / 2 |
-| 0.08 | BP only | 55.53% | 55.53% | 0 / 0 |
-| 0.08 | BP + OSD-0 | 37.10% | 37.10% | 0 / 0 |
-| 0.08 | BP + OSD-CS(10) | 28.56% | 28.55% | 7 / 2 |
-| 0.10 | BP only | 80.37% | 80.37% | 0 / 0 |
-| 0.10 | BP + OSD-0 | 65.40% | 65.40% | 0 / 0 |
-| 0.10 | BP + OSD-CS(10) | 56.92% | 56.92% | 6 / 13 |
-
-BP alone fails on exactly the same shots in both decoders. With OSD-0 the two
-differ on one shot in this run, and with combination sweep on a few shots per
-point. The reference's OSD results vary by a few shots between runs, so
-differences of this size are within its own run-to-run variation.
-
-### Speed
-
-![GPU time per BP iteration for a batch of 10,000 syndromes](docs/figures/speed_batch.png)
-
-![GPU time per BP iteration when decoding one syndrome at a time](docs/figures/speed_single.png)
-
-Each decoder runs a fixed number of iterations (1, 10, 20, 40, convergence
-tested only at the end) and a line is fitted to the decode time. The slope is
-GPU work per iteration; the intercept is fixed per-call cost such as argument
-conversion and transfers. Comparing slopes keeps the difference between the
-two Python APIs out of the result.
-
-| Code (checks × bits) | BP method | Batch of 10,000: ms per iteration (open / reference) | Single syndrome: µs per iteration (open / reference) | Single syndrome: fixed µs per call (open / reference) |
-|---|---|---|---|---|
-| bivariate bicycle [[144,12,12]] (72 × 144) | min-sum | 0.38 / 1.68 | 2.4 / 5.4 | 51 / 50 |
-| bivariate bicycle [[144,12,12]] (72 × 144) | sum-product | 0.58 / 1.83 | 6.8 / 5.2 | 62 / 50 |
-| surface d=21 (420 × 841) | min-sum | 1.42 / 7.84 | 4.6 / 11.2 | 51 / 65 |
-| surface d=21 (420 × 841) | sum-product | 2.13 / 9.00 | 11.5 / 9.5 | 53 / 65 |
-| surface d=31 (930 × 1861) | min-sum | 3.29 / 16.29 | 9.6 / 20.8 | 56 / 85 |
-| surface d=31 (930 × 1861) | sum-product | 4.81 / 19.44 | 21.3 / 16.7 | 55 / 86 |
-
-Batched decoding is faster per iteration on all three codes. One syndrome at
-a time, min-sum is faster and sum-product is slower per iteration than the
-reference.
-
-### Circuit-level noise
-
-![Logical error rate under circuit-level noise for both decoders](docs/figures/circuit_level.png)
-
-Memory experiments simulated with [Stim](https://github.com/quantumlib/Stim)
-and decoded on their detector error models: rotated surface codes at
-distance 3, 5 and 7 (d rounds, Stim's built-in circuits), and the [[72,12,6]]
-and [[144,12,12]] bivariate bicycle codes (6 and 12 rounds). Both families
-use the same noise model at strength p: depolarizing after every gate, flips
-after reset and before measurement, and depolarizing on data qubits at the
-start of each round. Decoding uses min-sum BP (scale 0.625, 50 iterations) with
-OSD, priors from the error model, and both decoders see the same shots.
-
-Failures (nv-qldpc-open / nv-qldpc-decoder), whole run:
-
-| Code | Shots | Decoder | p = 0.0005 | p = 0.001 | p = 0.002 | p = 0.003 |
-|---|---|---|---|---|---|---|
-| surface d=3 | 50,000 | OSD-0 | 47 / 47 | 130 / 130 | 200 / 200 | 341 / 341 |
-| surface d=3 | 50,000 | OSD-CS(10) | 30 / 30 | 103 / 103 | 148 / 147 | 249 / 248 |
-| surface d=5 | 50,000 | OSD-0 | 2 / 2 | 14 / 14 | 67 / 67 | 234 / 233 |
-| surface d=5 | 50,000 | OSD-CS(10) | 0 / 0 | 6 / 6 | 25 / 25 | 114 / 114 |
-| surface d=7 | 50,000 | OSD-0 | 1 / 1 | 1 / 1 | 27 / 27 | 105 / 104 |
-| surface d=7 | 50,000 | OSD-CS(10) | 0 / 0 | 0 / 0 | 11 / 11 | 45 / 45 |
-| BB [[72,12,6]] | 20,000 | OSD-0 | 54 / 54 | 269 / 269 | 1691 / 1691 | 4539 / 4539 |
-| BB [[72,12,6]] | 20,000 | OSD-CS(10) | 17 / 17 | 115 / 116 | 928 / 931 | 3015 / 3014 |
-| BB [[144,12,12]] | 5,000 | OSD-0 | 0 / 0 | 10 / 10 | 152 / 152 | 1060 / 1060 |
-| BB [[144,12,12]] | 5,000 | OSD-CS(10) | 0 / 0 | 2 / 2 | 57 / 57 | 647 / 647 |
-
-Across all 40 points, 12 shots failed only with nv-qldpc-open and 11 only
-with the reference, out of 1.4 million decoded; the totals agree to within a
-few shots everywhere. On the surface codes all 4 one-sided failures are
-ours. A likely cause, not yet tested, is OSD scoring: nv-qldpc-open ranks
-candidates by log((1-p)/p) and the reference by -log p, which can break
-near-ties differently when the priors are uneven, as they are here.
-Separately, Roffe's [`ldpc`](https://github.com/quantumgizmos/ldpc) BP+OSD
-failed on exactly the same shots as nv-qldpc-open on 300 [[72,12,6]] shots
-at p = 0.001 and 0.003.
-
-The bicycle-code circuits use a simple sequential schedule (all X-check
-CNOTs, then all Z-check CNOTs), not the depth-optimised schedule from the
-literature, so their absolute error rates are higher than published results
-for these codes. They are a fair comparison of the two decoders, not of the
-codes.
-
-![Decode time per shot under circuit-level noise](docs/figures/circuit_level_time.png)
-
-End-to-end time per shot at p = 0.001, including BP on the GPU, OSD on the
-CPU and Python conversion:
-
-| Code | Decoder | ms per shot, ours / original | Speed-up |
-|---|---|---|---|
-| surface d=3 | OSD-0 | 0.00207 / 0.0217 | 10.5× |
-| surface d=3 | OSD-CS(10) | 0.00136 / 0.0216 | 15.9× |
-| surface d=5 | OSD-0 | 0.016 / 0.138 | 8.6× |
-| surface d=5 | OSD-CS(10) | 0.0261 / 0.137 | 5.3× |
-| surface d=7 | OSD-0 | 0.118 / 0.508 | 4.3× |
-| surface d=7 | OSD-CS(10) | 0.156 / 0.534 | 3.4× |
-| BB [[72,12,6]] | OSD-0 | 0.924 / 1.84 | 2.0× |
-| BB [[72,12,6]] | OSD-CS(10) | 1.02 / 1.88 | 1.8× |
-| BB [[144,12,12]] | OSD-0 | 7.68 / 16 | 2.1× |
-| BB [[144,12,12]] | OSD-CS(10) | 15.1 / 18.3 | 1.2× |
-
-nv-qldpc-open is faster on every surface-code and [[72,12,6]] point. On
-[[144,12,12]] with combination sweep it is about level at low noise and up to
-15% slower at p = 0.002 and 0.003, where nearly every shot goes to OSD and
-OSD runs on the CPU here.
-
-### Reproducing
-
-```sh
-python3 benchmarks/logical_error_rate.py 200000 cuda benchmarks/results/logical_error_rate.json
-python3 benchmarks/speed.py benchmarks/results/speed.json
-python3 benchmarks/circuit_level.py 5000 benchmarks/results/circuit_level.json   # needs stim
-python3 benchmarks/plot.py          # needs matplotlib; writes docs/figures/
-```
-
-The reference columns need `cudaq-qec` installed; without it the scripts
-report this library alone.
-
 ## Tests
 
 - `tests/test_decoder.py`: self-contained checks on both backends, including
   exhaustive OSD against brute force and CPU/CUDA agreement.
   `QLDPC_GPU_PATH=block|launch` forces one of the two GPU code paths.
-- `tests/compare_cudaq.py`: optional differential run against the
-  `nv-qldpc-decoder` plugin of `cudaq-qec` (needs that package and a GPU).
+- `tests/compare_cudaq.py`: differential run of BP and OSD against the
+  reference on surface codes (needs `cudaq-qec` and a GPU).
