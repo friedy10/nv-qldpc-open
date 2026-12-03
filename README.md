@@ -234,6 +234,77 @@ int main(void) {
   block per syndrome. Codes with more than 16,384 checks or variables use one
   launch per iteration instead.
 
+## Benchmarks
+
+Measured against the `nv-qldpc-decoder` plugin of `cudaq-qec` 0.4.0.post1 on
+one NVIDIA A30X GPU, with both libraries driven through their Python APIs.
+These are results for the codes and settings below, not a general claim.
+
+### Decoding quality
+
+![Logical error rate of the [[144,12,12]] code for both decoders](docs/figures/logical_error_rate.png)
+
+The [[144,12,12]] bivariate bicycle code under independent Z errors, decoded
+from the X-check syndrome with min-sum BP (scale 0.625, 50 iterations) and
+200,000 shots per point. Both decoders see the same shots. A shot fails when
+the answer does not reproduce the syndrome or is off by a logical operator.
+
+| p | Decoder | nv-qldpc-open | nv-qldpc-decoder | Shots where only one failed (open / reference) |
+|---|---|---|---|---|
+| 0.04 | BP only | 6.62% | 6.62% | 0 / 0 |
+| 0.04 | BP + OSD-0 | 2.73% | 2.73% | 0 / 1 |
+| 0.04 | BP + OSD-CS(10) | 1.07% | 1.07% | 3 / 3 |
+| 0.06 | BP only | 25.61% | 25.61% | 0 / 0 |
+| 0.06 | BP + OSD-0 | 12.97% | 12.97% | 0 / 0 |
+| 0.06 | BP + OSD-CS(10) | 8.13% | 8.13% | 3 / 2 |
+| 0.08 | BP only | 55.53% | 55.53% | 0 / 0 |
+| 0.08 | BP + OSD-0 | 37.10% | 37.10% | 0 / 0 |
+| 0.08 | BP + OSD-CS(10) | 28.56% | 28.55% | 7 / 2 |
+| 0.10 | BP only | 80.37% | 80.37% | 0 / 0 |
+| 0.10 | BP + OSD-0 | 65.40% | 65.40% | 0 / 0 |
+| 0.10 | BP + OSD-CS(10) | 56.92% | 56.92% | 6 / 13 |
+
+BP alone fails on exactly the same shots in both decoders. With OSD-0 the two
+differ on one shot in this run, and with combination sweep on a few shots per
+point. The reference's OSD results vary by a few shots between runs, so
+differences of this size are within its own run-to-run variation.
+
+### Speed
+
+![GPU time per BP iteration for a batch of 10,000 syndromes](docs/figures/speed_batch.png)
+
+![GPU time per BP iteration when decoding one syndrome at a time](docs/figures/speed_single.png)
+
+Each decoder runs a fixed number of iterations (1, 10, 20, 40, convergence
+tested only at the end) and a line is fitted to the decode time. The slope is
+GPU work per iteration; the intercept is fixed per-call cost such as argument
+conversion and transfers. Comparing slopes keeps the difference between the
+two Python APIs out of the result.
+
+| Code (checks × bits) | BP method | Batch of 10,000: ms per iteration (open / reference) | Single syndrome: µs per iteration (open / reference) | Single syndrome: fixed µs per call (open / reference) |
+|---|---|---|---|---|
+| bivariate bicycle [[144,12,12]] (72 × 144) | min-sum | 0.38 / 1.68 | 2.4 / 5.4 | 51 / 50 |
+| bivariate bicycle [[144,12,12]] (72 × 144) | sum-product | 0.58 / 1.83 | 6.8 / 5.2 | 62 / 50 |
+| surface d=21 (420 × 841) | min-sum | 1.42 / 7.84 | 4.6 / 11.2 | 51 / 65 |
+| surface d=21 (420 × 841) | sum-product | 2.13 / 9.00 | 11.5 / 9.5 | 53 / 65 |
+| surface d=31 (930 × 1861) | min-sum | 3.29 / 16.29 | 9.6 / 20.8 | 56 / 85 |
+| surface d=31 (930 × 1861) | sum-product | 4.81 / 19.44 | 21.3 / 16.7 | 55 / 86 |
+
+Batched decoding is faster per iteration on all three codes. One syndrome at
+a time, min-sum is faster and sum-product is slower per iteration than the
+reference.
+
+### Reproducing
+
+```sh
+python3 benchmarks/logical_error_rate.py 200000 cuda benchmarks/results/logical_error_rate.json
+python3 benchmarks/speed.py benchmarks/results/speed.json
+python3 benchmarks/plot.py          # needs matplotlib; writes docs/figures/
+```
+
+The reference columns need `cudaq-qec` installed; without it the scripts
+report this library alone.
+
 ## Tests
 
 - `tests/test_decoder.py`: self-contained checks on both backends, including

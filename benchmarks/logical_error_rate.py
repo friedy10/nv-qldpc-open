@@ -4,10 +4,11 @@ Code-capacity noise: independent Z errors with probability p, decoded from
 the X-check syndrome. A shot fails when the decoder's answer does not
 reproduce the syndrome or differs from the true error by a logical operator.
 
-Run: python3 benchmarks/logical_error_rate.py [shots] [cpu|cuda]
+Run: python3 benchmarks/logical_error_rate.py [shots] [cpu|cuda] [results.json]
 When cudaq-qec is installed, its nv-qldpc-decoder is run on the same shots.
 """
 
+import json
 import sys
 
 import numpy as np
@@ -68,6 +69,8 @@ def main():
     print(f"{'p':>5}  {'decoder':16s} {'ours: rate +- se (fails)':30s} "
           f"{'reference: rate +- se (fails)':32s} only-ours / only-ref failed")
 
+    results = dict(code="[[144,12,12]] bivariate bicycle", shots=shots, scale_factor=SCALE,
+                   max_iterations=MAX_ITERATIONS, device=device, points=[])
     rng = np.random.default_rng(2026)
     for p in (0.04, 0.06, 0.08, 0.10):
         errors = (rng.random((shots, n)) < p).astype(np.uint8)
@@ -77,12 +80,20 @@ def main():
                                  max_iterations=MAX_ITERATIONS, device=device, **osd)
             f_ours = failures(HX, L, errors, syndromes, ours.decode_batch(syndromes).errors)
             ref = decode_reference(HX, p, syndromes, osd)
+            point = dict(p=p, decoder=label, ours_failures=int(f_ours.sum()))
+            results["points"].append(point)
             if ref is None:
                 print(f"{p:5.2f}  {label:16s} {rate(f_ours):30s} (cudaq-qec not installed)")
                 continue
             f_ref = failures(HX, L, errors, syndromes, ref)
+            point.update(reference_failures=int(f_ref.sum()),
+                         only_ours=int((f_ours & ~f_ref).sum()),
+                         only_reference=int((f_ref & ~f_ours).sum()))
             print(f"{p:5.2f}  {label:16s} {rate(f_ours):30s} {rate(f_ref):32s} "
                   f"{int((f_ours & ~f_ref).sum())} / {int((f_ref & ~f_ours).sum())}")
+    if len(sys.argv) > 3:
+        with open(sys.argv[3], "w") as f:
+            json.dump(results, f, indent=1)
 
 
 if __name__ == "__main__":

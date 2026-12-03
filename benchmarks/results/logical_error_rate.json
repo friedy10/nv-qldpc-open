@@ -1,0 +1,105 @@
+{
+ "code": "[[144,12,12]] bivariate bicycle",
+ "shots": 200000,
+ "scale_factor": 0.625,
+ "max_iterations": 50,
+ "device": "cuda",
+ "points": [
+  {
+   "p": 0.04,
+   "decoder": "BP only",
+   "ours_failures": 13243,
+   "reference_failures": 13243,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.04,
+   "decoder": "BP + OSD-0",
+   "ours_failures": 5469,
+   "reference_failures": 5470,
+   "only_ours": 0,
+   "only_reference": 1
+  },
+  {
+   "p": 0.04,
+   "decoder": "BP + OSD-CS(10)",
+   "ours_failures": 2142,
+   "reference_failures": 2142,
+   "only_ours": 3,
+   "only_reference": 3
+  },
+  {
+   "p": 0.06,
+   "decoder": "BP only",
+   "ours_failures": 51220,
+   "reference_failures": 51220,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.06,
+   "decoder": "BP + OSD-0",
+   "ours_failures": 25949,
+   "reference_failures": 25949,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.06,
+   "decoder": "BP + OSD-CS(10)",
+   "ours_failures": 16268,
+   "reference_failures": 16267,
+   "only_ours": 3,
+   "only_reference": 2
+  },
+  {
+   "p": 0.08,
+   "decoder": "BP only",
+   "ours_failures": 111058,
+   "reference_failures": 111058,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.08,
+   "decoder": "BP + OSD-0",
+   "ours_failures": 74203,
+   "reference_failures": 74203,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.08,
+   "decoder": "BP + OSD-CS(10)",
+   "ours_failures": 57110,
+   "reference_failures": 57105,
+   "only_ours": 7,
+   "only_reference": 2
+  },
+  {
+   "p": 0.1,
+   "decoder": "BP only",
+   "ours_failures": 160736,
+   "reference_failures": 160736,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.1,
+   "decoder": "BP + OSD-0",
+   "ours_failures": 130800,
+   "reference_failures": 130800,
+   "only_ours": 0,
+   "only_reference": 0
+  },
+  {
+   "p": 0.1,
+   "decoder": "BP + OSD-CS(10)",
+   "ours_failures": 113836,
+   "reference_failures": 113843,
+   "only_ours": 6,
+   "only_reference": 13
+  }
+ ]
+}

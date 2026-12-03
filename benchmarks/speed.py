@@ -6,10 +6,12 @@ per iteration, the intercept is everything else (argument conversion,
 launches, transfers, result objects). That makes the slope comparable
 between libraries even though they are driven through different Python APIs.
 
-Run: python3 benchmarks/speed.py
+Run: python3 benchmarks/speed.py [results.json]
 When cudaq-qec is installed, its nv-qldpc-decoder is measured as well.
 """
 
+import json
+import sys
 import time
 
 import numpy as np
@@ -50,6 +52,7 @@ def fit(ts):
 def main():
     if not qldpc.cuda_available():
         raise SystemExit("this benchmark needs the CUDA backend")
+    results = dict(batch=BATCH, iterations=list(ITERATIONS), rows=[])
     rng = np.random.default_rng(0)
     codes = [("bivariate bicycle [[144,12,12]]", gross_code()[0], 0.06),
              ("surface d=21", surface_code_hx(21), 0.03),
@@ -85,9 +88,17 @@ def main():
                     continue
                 bs, bi = fit(rows[who][0])
                 ss, si = fit(rows[who][1])
+                results["rows"].append(dict(
+                    code=name, checks=int(H.shape[0]), bits=int(H.shape[1]), method=method,
+                    library=who, batch_seconds=rows[who][0], single_seconds=rows[who][1],
+                    batch_per_iteration=bs, batch_fixed=bi, single_per_iteration=ss,
+                    single_fixed=si))
                 print(f"  {method:11s} {who:9s} batch {BATCH}: {bs * 1e3:7.3f} ms/iteration "
                       f"+ {bi * 1e3:7.1f} ms fixed | single: {ss * 1e6:6.1f} us/iteration "
                       f"+ {si * 1e6:6.0f} us fixed")
+    if len(sys.argv) > 1:
+        with open(sys.argv[1], "w") as f:
+            json.dump(results, f, indent=1)
 
 
 if __name__ == "__main__":
