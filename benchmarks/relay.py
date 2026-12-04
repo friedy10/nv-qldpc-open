@@ -1,15 +1,17 @@
 """Relay-BP against nv-qldpc-decoder's (cudaq-qec 0.6) on circuit-level noise.
 
-The reference's Relay-BP does not reproduce its own results from run to
-run. Agreement is therefore
-measured against that baseline: how often two reference runs disagree, and
-how often ours disagrees with one of them. Both decode the same shots of the
+By default the reference's Relay-BP does not reproduce its own results from
+run to run. Agreement is therefore measured against that baseline: how often
+two reference runs disagree, and how often ours disagrees with one of them.
+
+With --repeatable, the reference runs with repeatable=True, and both decoders
+use clip_value=200 (repeatable needs clipping). Both decode the same shots of the
 same detector error models; logical failures are counted for each.
 
 Speed: one syndrome at a time (median and 99th-percentile latency) and
 batches of 1,000 (best of three calls).
 
-Run: python3 benchmarks/relay.py [shots] [results.json]   (needs stim and cudaq-qec)
+Run: python3 benchmarks/relay.py [--repeatable] [shots] [results.json]   (needs stim and cudaq-qec)
 """
 
 import json
@@ -24,6 +26,10 @@ from realtime import css_memory_circuit
 import qldpc
 
 GAMMA_DIST = [-0.24, 0.66]
+REPEATABLE = "--repeatable" in sys.argv
+if REPEATABLE:
+    sys.argv.remove("--repeatable")
+CLIP = dict(clip_value=200.0) if REPEATABLE else {}
 SETTINGS = [  # name, Relay-BP settings (IBM's published style: many legs, stop after a few)
     ("pre 80, 100 legs, stop at 5", dict(gamma0=0.125, max_iterations=60,
                                          srelay_config={"pre_iter": 80, "num_sets": 100,
@@ -45,7 +51,9 @@ def problems(p):
 
 def reference(H, priors, args, batch):
     kw = dict(error_rate_vec=np.asarray(priors), bp_method=3, composition=1,
-              gamma_dist=GAMMA_DIST, scale_factor=0.0, **args)
+              gamma_dist=GAMMA_DIST, scale_factor=0.0, **CLIP, **args)
+    if REPEATABLE:
+        kw["repeatable"] = True
     if batch > 1:
         kw["bp_batch_size"] = batch
     return reference_decoder(H, **kw)
@@ -81,14 +89,14 @@ def main():
     shots = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
     out = sys.argv[2] if len(sys.argv) > 2 else None
     p = 0.003
-    results = dict(p=p, gamma_dist=GAMMA_DIST, rows=[])
+    results = dict(p=p, gamma_dist=GAMMA_DIST, reference_repeatable=REPEATABLE, **CLIP, rows=[])
     for name, circuit in problems(p):
         H, L, priors = dem_matrices(circuit)
         det, obs = circuit.compile_detector_sampler(seed=99).sample(shots, separate_observables=True)
         det = det.astype(np.uint8)
         print(f"--- {name}: {H.shape[0]} x {H.shape[1]}, p={p}, {shots} shots", flush=True)
         for label, args in SETTINGS:
-            ours = qldpc.Decoder(H, error_rate_vec=priors, bp_method="min_sum_dmem", composition=1,
+            ours = qldpc.Decoder(H, error_rate_vec=priors, bp_method="min_sum_dmem", composition=1, **CLIP,
                                  gamma_dist=GAMMA_DIST, scale_factor=0.0, device="cuda", **args)
             ref1 = reference(H, priors, args, 1)
             a = ours.decode_batch(det)

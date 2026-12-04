@@ -204,6 +204,7 @@ python3 tests/compare_cudaq_stream.py    # also needs stim
 
 python3 benchmarks/realtime.py 5000 benchmarks/results/realtime.json
 python3 benchmarks/relay.py 2000 benchmarks/results/relay.json
+python3 benchmarks/relay.py --repeatable 2000 benchmarks/results/relay_repeatable.json
 python3 benchmarks/circuit_level.py 5000 benchmarks/results/circuit_level.json
 python3 benchmarks/logical_error_rate.py 200000 cuda benchmarks/results/logical_error_rate.json
 python3 benchmarks/speed.py benchmarks/results/speed.json

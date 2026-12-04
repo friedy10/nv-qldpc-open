@@ -54,23 +54,88 @@ compatibility; it doesn't change anything here. `deterministic=False` sums with
 floating-point atomics instead. It isn't reproducible, and on the A30 it was
 also slower, so it's off by default.
 
-The comparisons below were made against NVIDIA's default mode, so its results
-vary from run to run and we can't compare shot by shot. Instead we checked
-that ours disagrees with a NVIDIA run about as often as two NVIDIA runs
-disagree with each other, and that the failure counts match.
-
 ## Results
 
-Circuit-level noise at p = 0.003, 2,000 shots, against `cudaq-qec` 0.6.
+Circuit-level noise at p = 0.003, 2,000 shots per row, `cudaq-qec` 0.6 on an
+A30X. The codes are Bring's [[30,8,3]] code over 3 rounds (72 detectors, 1,680
+error mechanisms) and the [[72,12,6]] bicycle code over 6 rounds (432
+detectors, 15,840 mechanisms). Every setting runs 80 iterations of memory BP
+before the first leg.
+
+We ran it twice: once against NVIDIA's default mode, and once against its
+`repeatable=True` mode, which is the fair comparison for reproducible results.
+`repeatable` needs clipping, so in that run both decoders used
+`clip_value=200`.
 
 ![Relay-BP speed against NVIDIA's](figures/relay.png)
 
-| Code (detectors × errors) | Settings | Failures: ours / NVIDIA (two runs) | Shots decoded differently: NVIDIA vs NVIDIA / ours vs NVIDIA | One syndrome, median µs: ours / NVIDIA | Batch of 1,000, ms per shot: ours / NVIDIA |
+### Speed against NVIDIA's default mode
+
+Decoding one syndrome at a time (median latency):
+
+| Code | Relay-BP setting | Ours | NVIDIA | Ours is |
+|---|---|---|---|---|
+| Bring [[30,8,3]] | 100 legs, stop after 5 | 214 µs | 181 µs | 1.19× slower |
+| Bring [[30,8,3]] | 20 legs, stop after 1 | 82 µs | 88 µs | 1.08× faster |
+| [[72,12,6]] | 100 legs, stop after 5 | 3,121 µs | 3,371 µs | 1.08× faster |
+| [[72,12,6]] | 20 legs, stop after 1 | 921 µs | 1,075 µs | 1.17× faster |
+
+Decoding a batch of 1,000 (time per syndrome):
+
+| Code | Relay-BP setting | Ours | NVIDIA | Ours is |
+|---|---|---|---|---|
+| Bring [[30,8,3]] | 100 legs, stop after 5 | 14 µs | 30 µs | 2.09× faster |
+| Bring [[30,8,3]] | 20 legs, stop after 1 | 5 µs | 12 µs | 2.47× faster |
+| [[72,12,6]] | 100 legs, stop after 5 | 2,070 µs | 1,875 µs | 1.10× slower |
+| [[72,12,6]] | 20 legs, stop after 1 | 624 µs | 672 µs | 1.08× faster |
+
+### Speed against NVIDIA's repeatable mode
+
+One syndrome at a time (median latency):
+
+| Code | Relay-BP setting | Ours | NVIDIA | Ours is |
+|---|---|---|---|---|
+| Bring [[30,8,3]] | 100 legs, stop after 5 | 224 µs | 188 µs | 1.19× slower |
+| Bring [[30,8,3]] | 20 legs, stop after 1 | 82 µs | 84 µs | 1.02× faster |
+| [[72,12,6]] | 100 legs, stop after 5 | 3,199 µs | 3,570 µs | 1.12× faster |
+| [[72,12,6]] | 20 legs, stop after 1 | 944 µs | 1,168 µs | 1.24× faster |
+
+A batch of 1,000 (time per syndrome):
+
+| Code | Relay-BP setting | Ours | NVIDIA | Ours is |
+|---|---|---|---|---|
+| Bring [[30,8,3]] | 100 legs, stop after 5 | 16 µs | 31 µs | 2.00× faster |
+| Bring [[30,8,3]] | 20 legs, stop after 1 | 5 µs | 13 µs | 2.39× faster |
+| [[72,12,6]] | 100 legs, stop after 5 | 2,183 µs | 1,961 µs | 1.11× slower |
+| [[72,12,6]] | 20 legs, stop after 1 | 615 µs | 821 µs | 1.33× faster |
+
+### Accuracy
+
+Logical failures out of 2,000 shots, and the share of shots where two results
+picked different corrections. Against NVIDIA's default mode:
+
+| Code | Relay-BP setting | Our failures | NVIDIA failures (two runs) | NVIDIA run 1 vs run 2 | Ours vs NVIDIA |
 |---|---|---|---|---|---|
-| Bring [[30,8,3]], 3 rounds (72 × 1680) | pre 80, 100 legs, stop at 5 | 81 / 80, 81 | 0.8% / 1.1% | 214 / 181 | 0.014 / 0.030 |
-| Bring [[30,8,3]], 3 rounds (72 × 1680) | pre 80, 20 legs, first | 92 / 93, 92 | 0.4% / 0.7% | 82 / 88 | 0.005 / 0.012 |
-| BB [[72,12,6]], 6 rounds (432 × 15840) | pre 80, 100 legs, stop at 5 | 10 / 9, 13 | 44.4% / 45.4% | 3121 / 3371 | 2.070 / 1.875 |
-| BB [[72,12,6]], 6 rounds (432 × 15840) | pre 80, 20 legs, first | 20 / 21, 19 | 37.8% / 38.1% | 921 / 1075 | 0.624 / 0.672 |
+| Bring [[30,8,3]] | 100 legs, stop after 5 | 81 | 80 and 81 | 0.8% | 1.1% |
+| Bring [[30,8,3]] | 20 legs, stop after 1 | 92 | 93 and 92 | 0.4% | 0.7% |
+| [[72,12,6]] | 100 legs, stop after 5 | 10 | 9 and 13 | 44.4% | 45.4% |
+| [[72,12,6]] | 20 legs, stop after 1 | 20 | 21 and 19 | 37.8% | 38.1% |
+
+Against NVIDIA's repeatable mode:
+
+| Code | Relay-BP setting | Our failures | NVIDIA failures (two runs) | NVIDIA run 1 vs run 2 | Ours vs NVIDIA |
+|---|---|---|---|---|---|
+| Bring [[30,8,3]] | 100 legs, stop after 5 | 81 | 81 | 0.0% | 1.2% |
+| Bring [[30,8,3]] | 20 legs, stop after 1 | 93 | 95 | 0.0% | 0.9% |
+| [[72,12,6]] | 100 legs, stop after 5 | 6 | 9 | 0.0% | 45.6% |
+| [[72,12,6]] | 20 legs, stop after 1 | 19 | 23 | 0.0% | 38.1% |
+
+In its default mode NVIDIA's decoder disagrees with itself between runs, and
+ours disagrees with it about as often. In repeatable mode NVIDIA agrees with
+itself every time, but ours still differs on about the same share of shots.
+Both are reproducible, but they add numbers in a different order, and memory
+BP turns those tiny rounding differences into different (equally valid)
+corrections. The failure counts are what matter, and they match.
 
 To check the random strengths, we passed ours to NVIDIA's decoder as
 `explicit_gammas`. Its results changed no more than they do between ordinary
