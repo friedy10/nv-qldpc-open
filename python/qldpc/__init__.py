@@ -142,7 +142,8 @@ class Decoder:
                  iter_per_check=1, bp_method="sum_product", scale_factor=1.0, clip_value=0.0,
                  use_osd=False, osd_method="osd0", osd_order=0, device="cpu", batch_size=0,
                  num_threads=0, gamma0=None, gamma_dist=None, explicit_gammas=None,
-                 composition=0, srelay_config=None, bp_seed=42, deterministic=True):
+                 composition=0, srelay_config=None, bp_seed=42, deterministic=True,
+                 repeatable=None):
         H = np.ascontiguousarray(np.asarray(H) != 0, dtype=np.uint8)
         if H.ndim != 2:
             raise ValueError("H must be a 2-D array")
@@ -169,7 +170,9 @@ class Decoder:
         cfg.device = _choice(_DEVICES, device, "device")
         cfg.batch_size = batch_size
         cfg.num_threads = num_threads
-        cfg.deterministic = int(bool(deterministic))
+        # `repeatable` is nv-qldpc-decoder's name for reproducible results,
+        # accepted for compatibility; it can only ask for them, not turn them off.
+        cfg.deterministic = int(bool(deterministic) or bool(repeatable))
         self._keep = _memory_settings(cfg, self.num_bits, gamma0, gamma_dist, explicit_gammas,
                                       composition, srelay_config, bp_seed)
 

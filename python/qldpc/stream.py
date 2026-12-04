@@ -75,7 +75,8 @@ _lib.qldpc_stream_timing.restype = ctypes.c_int
 # CUDA-Q QEC's osd_method numbering -> ours.
 _REF_OSD = {1: 0, 2: 1, 3: 2}
 # Options of nv-qldpc-decoder that do not change the result here.
-_IGNORED = {"use_sparsity", "n_threads", "bp_batch_size", "osd_batch_size", "bp_seed"}
+_IGNORED = {"use_sparsity", "n_threads", "bp_batch_size", "osd_batch_size", "bp_seed",
+            "repeatable"}  # results here are always reproducible
 _SUPPORTED = {"error_rate", "error_rate_vec", "max_iterations", "iter_per_check", "bp_method",
               "scale_factor", "clip_value", "use_osd", "osd_method", "osd_order", "proc_float",
               "composition", "gamma0", "gamma_dist", "explicit_gammas", "srelay_config",

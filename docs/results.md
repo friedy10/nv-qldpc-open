@@ -4,6 +4,9 @@
 
 Everything here compares this library with NVIDIA's `nv-qldpc-decoder` from
 `cudaq-qec` 0.6.0, on one NVIDIA A30X. Both decoders always get the same shots.
+NVIDIA's decoder ran in its default mode (`repeatable` off), which is its
+faster mode; with `repeatable=True` its documentation says it runs about
+5–10% slower.
 The raw numbers behind every table and chart are in
 [`benchmarks/results/`](../benchmarks/results/), and the commands to rerun
 them are at the [end of this page](#reproducing).

@@ -40,22 +40,24 @@ gamma_dist, count)` shows you the ones that would be drawn.
 
 ## Same answer every run
 
-NVIDIA's Relay-BP doesn't give the same result twice. Run it twice on the
-same shots and it decodes anywhere from under 1% to about 45% of them
+By default, NVIDIA's Relay-BP doesn't give the same result twice. Run it twice
+on the same shots and it decodes anywhere from under 1% to about 45% of them
 differently. Most of those are different but equally likely errors, so the
-failure count barely changes, but it means you can't reproduce a result
-exactly.
+failure count barely changes, but you can't reproduce a result exactly.
+NVIDIA's decoder has a `repeatable=True` option for this. It needs a non-zero
+`clip_value`, and NVIDIA's documentation says it runs about 5–10% slower.
 
-This library adds up each variable's messages in a fixed order, so you get
-the same answer every time, and the CPU and GPU give identical results. If you
-want NVIDIA's approach, `deterministic=False` sums with floating-point atomics
-instead. It isn't reproducible, and on the A30 it was also slower, so it's off
-by default.
+This library adds up each variable's messages in a fixed order, so you get the
+same answer every time with no extra settings, and the CPU and GPU give
+identical results. `repeatable` is accepted in configurations for
+compatibility; it doesn't change anything here. `deterministic=False` sums with
+floating-point atomics instead. It isn't reproducible, and on the A30 it was
+also slower, so it's off by default.
 
-Because NVIDIA's version varies from run to run, we can't compare the two
-shot by shot. Instead we checked that ours disagrees with a NVIDIA run about
-as often as two NVIDIA runs disagree with each other, and that the failure
-counts match.
+The comparisons below were made against NVIDIA's default mode, so its results
+vary from run to run and we can't compare shot by shot. Instead we checked
+that ours disagrees with a NVIDIA run about as often as two NVIDIA runs
+disagree with each other, and that the failure counts match.
 
 ## Results
 

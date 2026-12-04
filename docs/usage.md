@@ -226,7 +226,8 @@ The streaming functions are `qldpc_configure_decoders`,
 | `composition` | 0 | Set to 1 for Relay-BP. |
 | `srelay_config` | none | Relay-BP settings: `pre_iter`, `num_sets`, `stopping_criterion` (`All`, `FirstConv` or `NConv`) and `stop_nconv`. |
 | `bp_seed` | 42 | Seed for the random memory strengths. |
-| `deterministic` | true | Memory BP and Relay-BP on the GPU: give the same answer every run. `false` is NVIDIA's approach, which isn't reproducible. |
+| `deterministic` | true | Memory BP and Relay-BP on the GPU: give the same answer every run. `false` uses floating-point atomics, which aren't reproducible. |
+| `repeatable` | — | Accepted for compatibility with `nv-qldpc-decoder` configurations. Results here are always reproducible unless `deterministic=False`. |
 
 For streaming decoders, use the same settings with CUDA-Q QEC's names and
 values inside `decoder_custom_args`. For example, `bp_method` is a number

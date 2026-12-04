@@ -13,17 +13,19 @@ on its Helios computer ([arXiv:2612.02257](https://arxiv.org/abs/2612.02257)).
 All numbers are against `cudaq-qec` 0.6.0 on an NVIDIA A30X, with both
 decoders run on the same shots.
 
-- Accuracy is the same. Plain BP matches NVIDIA's output bit for bit. With OSD
-  or Relay-BP, the number of logical failures agrees within noise in all 80
-  configurations we tried.
+- Accuracy is the same. Sum-product BP matches NVIDIA's output bit for bit,
+  and so does min-sum whenever BP converges. With OSD or Relay-BP, the number
+  of logical failures agrees within noise in all 80 configurations we tried.
 - It's faster. Real-time latency is about 3× lower on Quantinuum's settings,
   batched BP is about 11× faster, and full circuit-level decoding is about 4×
   faster. Relay-BP ranges from level to 2.5× faster.
 - It's slower in three cases: single-syndrome sum-product BP on [[144,12,12]]
   (0.89×), single-syndrome Relay-BP on a small code (0.84×), and batched
   Relay-BP on [[72,12,6]] with many legs (0.91×).
-- It's reproducible. You get the same answer every run, on CPU or GPU. NVIDIA's
-  Relay-BP gives different answers from run to run on the same input.
+- It's reproducible by default: the same answer every run, on CPU or GPU.
+  NVIDIA's decoder isn't, unless you set `repeatable=True`, which needs
+  clipping and (per NVIDIA's docs) runs 5–10% slower. Our comparisons use
+  NVIDIA's default mode.
 
 ![Speed compared with NVIDIA's decoder](docs/figures/headline_speed.png)
 
