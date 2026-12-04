@@ -2,12 +2,17 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
 namespace qldpc {
 
-enum class BpMethod { SumProduct = 0, MinSum = 1 };
+// MinSumMemory: min-sum with memory strength gamma0 for every variable.
+// MinSumDisorderedMemory: min-sum with a per-variable memory strength;
+// with composition = 1 this is Relay-BP.
+enum class BpMethod { SumProduct = 0, MinSum = 1, MinSumMemory = 2, MinSumDisorderedMemory = 3 };
+enum class RelayStop { All = 0, FirstConv = 1, NConv = 2 };
 enum class OsdMethod { Osd0 = 0, Exhaustive = 1, CombinationSweep = 2 };
 enum class Device { Cpu = 0, Cuda = 1 };
 
@@ -25,6 +30,22 @@ struct Config {
   bool use_osd = false;
   OsdMethod osd_method = OsdMethod::Osd0;
   int osd_order = 0;
+
+  // Memory BP and Relay-BP (bp_method MinSumMemory / MinSumDisorderedMemory).
+  double gamma0 = std::numeric_limits<double>::quiet_NaN(); // required by method 2 and relay
+  std::vector<double> gamma_dist;                // [min, max] for random per-variable gammas
+  std::vector<std::vector<double>> explicit_gammas; // rows of per-variable gammas
+  int composition = 0;   // 1: sequential relay (Relay-BP)
+  int relay_pre_iter = 0;
+  int relay_num_sets = 1;
+  RelayStop relay_stop = RelayStop::All;
+  int relay_stop_nconv = 1;
+  uint64_t bp_seed = 42; // seeds std::mt19937_64 for gamma_dist
+  // Memory BP / Relay-BP on the GPU: true (default) sums each variable's
+  // messages in a fixed order, so results are reproducible and identical to
+  // the CPU backend. false accumulates them with floating-point atomics:
+  // not reproducible run to run, and on an A30 it measured slower.
+  bool deterministic = true;
 
   Device device = Device::Cpu;
   int batch_size = 0;  // syndromes per GPU launch; 0 picks from a memory budget

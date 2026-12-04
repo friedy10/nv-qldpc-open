@@ -175,13 +175,109 @@ def test_cpu_matches_cuda():
             assert (a.errors == b.errors).all(axis=1).mean() > 0.99, kw
 
 
+def test_single_matches_batch(device):
+    """One-at-a-time decodes (the latency paths) equal batched ones.
+
+    The matrices have wide checks like detector error models; the larger one
+    does not fit in shared memory, so on CUDA its single decodes take the
+    cooperative multi-SM path.
+    """
+    rng = np.random.default_rng(11)
+    for m, n in ((72, 1700), (300, 8000)):
+        H = np.zeros((m, n), dtype=np.uint8)
+        for j in range(n):
+            H[rng.choice(m, size=3, replace=False), j] = 1
+        e, s = sample(H, 0.004, 24, rng)
+        for method in ("min_sum", "sum_product", "relay"):
+            if method == "relay":
+                dec = qldpc.Decoder(H, error_rate=0.004, device=device, **RELAY)
+            else:
+                dec = qldpc.Decoder(H, error_rate=0.004, bp_method=method, scale_factor=0.5,
+                                    max_iterations=40, device=device)
+            batch = dec.decode_batch(np.vstack([s] * 4))  # > 64 rows: the batched path
+            for i in range(len(s)):
+                one = dec.decode(s[i])
+                assert np.array_equal(one.errors, batch.errors[i]), (m, method, i)
+                assert one.converged == batch.converged[i] and one.iterations == batch.iterations[i]
+
+
+# deterministic=True so results can be compared exactly (see test_relay_fast_mode).
+RELAY = dict(bp_method="min_sum_dmem", composition=1, gamma0=0.1, gamma_dist=[-0.24, 0.66],
+             deterministic=True,
+             max_iterations=40, srelay_config={"pre_iter": 20, "num_sets": 12,
+                                               "stopping_criterion": "NConv", "stop_nconv": 3})
+
+
+def test_memory_bp_and_relay(device):
+    """Converged answers satisfy the syndrome; results are deterministic; relay beats BP."""
+    rng = np.random.default_rng(13)
+    H = surface_code_hx(9)
+    _, s = sample(H, 0.06, 400, rng)
+    plain = qldpc.Decoder(H, error_rate=0.06, bp_method="min_sum", max_iterations=40,
+                          device=device).decode_batch(s)
+    for kw in (RELAY, dict(RELAY, srelay_config={"pre_iter": 0, "num_sets": 5}),
+               dict(bp_method="min_sum_mem", gamma0=0.2, max_iterations=60, deterministic=True),
+               dict(bp_method="min_sum_dmem", gamma_dist=[0.0, 0.3], max_iterations=60,
+                    deterministic=True)):
+        a = qldpc.Decoder(H, error_rate=0.06, device=device, **kw).decode_batch(s)
+        b = qldpc.Decoder(H, error_rate=0.06, device=device, **kw).decode_batch(s)
+        assert np.array_equal(a.errors, b.errors), kw
+        ok = ((a.errors @ H.T) % 2 == s).all(axis=1)
+        assert np.array_equal(ok, a.converged), kw
+    relay = qldpc.Decoder(H, error_rate=0.06, device=device, **RELAY).decode_batch(s)
+    assert relay.converged.mean() > plain.converged.mean(), (relay.converged.mean(),
+                                                             plain.converged.mean())
+    # With OSD every answer satisfies the syndrome.
+    r = qldpc.Decoder(H, error_rate=0.06, device=device, use_osd=True,
+                      osd_method="combination_sweep", osd_order=6, **RELAY).decode_batch(s)
+    assert ((r.errors @ H.T) % 2 == s).all()
+
+
+def test_relay_gammas_and_explicit(device):
+    """explicit_gammas equal to the generated rows give the same decoder."""
+    rng = np.random.default_rng(14)
+    H = surface_code_hx(7)
+    _, s = sample(H, 0.06, 200, rng)
+    rows = qldpc.relay_gammas(42, [-0.24, 0.66], 12 * H.shape[1]).reshape(12, -1)
+    a = qldpc.Decoder(H, error_rate=0.06, device=device, **RELAY).decode_batch(s)
+    kw = dict(RELAY)
+    kw.pop("gamma_dist")
+    b = qldpc.Decoder(H, error_rate=0.06, device=device, explicit_gammas=rows, **kw).decode_batch(s)
+    assert np.array_equal(a.errors, b.errors) and np.array_equal(a.iterations, b.iterations)
+
+
+def test_relay_fast_mode(device):
+    """The default GPU mode (atomic totals) converges as well; answers satisfy the syndrome."""
+    rng = np.random.default_rng(16)
+    H = surface_code_hx(9)
+    _, s = sample(H, 0.06, 400, rng)
+    kw = dict(RELAY, deterministic=False)
+    fast = qldpc.Decoder(H, error_rate=0.06, device=device, **kw).decode_batch(s)
+    exact = qldpc.Decoder(H, error_rate=0.06, device=device, **RELAY).decode_batch(s)
+    ok = ((fast.errors @ H.T) % 2 == s).all(axis=1)
+    assert np.array_equal(ok, fast.converged)
+    assert abs(fast.converged.mean() - exact.converged.mean()) < 0.03
+    # Only the last bits of the totals differ, so most answers are the same.
+    assert (fast.errors == exact.errors).all(axis=1).mean() > 0.8
+
+
+def test_relay_cpu_matches_cuda():
+    rng = np.random.default_rng(15)
+    for H in (surface_code_hx(9), np.vstack([surface_code_hx(5)] * 1)):
+        _, s = sample(H, 0.07, 300, rng)
+        a = qldpc.Decoder(H, error_rate=0.07, device="cpu", **RELAY).decode_batch(s)
+        b = qldpc.Decoder(H, error_rate=0.07, device="cuda", **RELAY).decode_batch(s)
+        assert np.array_equal(a.errors, b.errors)
+        assert np.array_equal(a.converged, b.converged) and np.array_equal(a.iterations, b.iterations)
+
+
 def main():
     devices = ["cpu"] + (["cuda"] if qldpc.cuda_available() else [])
     if "cuda" in devices:
         print("GPU path:", os.environ.get("QLDPC_GPU_PATH", "default"))
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
-        if t is test_cpu_matches_cuda:
+        if t in (test_cpu_matches_cuda, test_relay_cpu_matches_cuda):
             if "cuda" not in devices:
                 print(f"SKIP {t.__name__} (no CUDA)")
                 continue

@@ -17,16 +17,16 @@
    "p": 0.04,
    "decoder": "BP + OSD-0",
    "ours_failures": 5469,
-   "reference_failures": 5470,
+   "reference_failures": 5469,
    "only_ours": 0,
-   "only_reference": 1
+   "only_reference": 0
   },
   {
    "p": 0.04,
    "decoder": "BP + OSD-CS(10)",
    "ours_failures": 2142,
-   "reference_failures": 2142,
-   "only_ours": 3,
+   "reference_failures": 2143,
+   "only_ours": 2,
    "only_reference": 3
   },
   {
@@ -49,9 +49,9 @@
    "p": 0.06,
    "decoder": "BP + OSD-CS(10)",
    "ours_failures": 16268,
-   "reference_failures": 16267,
+   "reference_failures": 16268,
    "only_ours": 3,
-   "only_reference": 2
+   "only_reference": 3
   },
   {
    "p": 0.08,
@@ -73,8 +73,8 @@
    "p": 0.08,
    "decoder": "BP + OSD-CS(10)",
    "ours_failures": 57110,
-   "reference_failures": 57105,
-   "only_ours": 7,
+   "reference_failures": 57106,
+   "only_ours": 6,
    "only_reference": 2
   },
   {
@@ -97,8 +97,8 @@
    "p": 0.1,
    "decoder": "BP + OSD-CS(10)",
    "ours_failures": 113836,
-   "reference_failures": 113843,
-   "only_ours": 6,
+   "reference_failures": 113844,
+   "only_ours": 5,
    "only_reference": 13
   }
  ]

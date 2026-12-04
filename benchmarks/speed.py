@@ -10,6 +10,7 @@ Run: python3 benchmarks/speed.py [results.json]
 When cudaq-qec is installed, its nv-qldpc-decoder is measured as well.
 """
 
+import gc
 import json
 import sys
 import time
@@ -24,7 +25,7 @@ BATCH = 10000
 SINGLE_SHOTS = 300
 
 
-def best_of(fn, repeats=5):
+def best_of(fn, repeats=10):
     times = []
     for _ in range(repeats):
         t = time.perf_counter()
@@ -64,24 +65,31 @@ def main():
         print(f"--- {name}: {H.shape[0]}x{H.shape[1]}, p={p}")
         for method, ref_method in (("min_sum", 1), ("sum_product", 0)):
             rows = {"ours": ([], []), "reference": ([], [])}
-            have_ref = True
+            # Ours for every T first, with no reference decoder alive: objects
+            # left from the reference's previous configuration were seen to
+            # slow the next measurement by up to 6x.
             for T in ITERATIONS:
                 ours = qldpc.Decoder(H, error_rate=p, bp_method=method, max_iterations=T,
                                      iter_per_check=T, device="cuda")
-                ours.decode_batch(s[:64])
+                ours.decode_batch(s)  # full-size warm-up
                 rows["ours"][0].append(best_of(lambda: ours.decode_batch(s)))
                 rows["ours"][1].append(median_single(ours.decode, s[:SINGLE_SHOTS]))
+                del ours
+            have_ref = True
+            for T in ITERATIONS:
                 opts = dict(error_rate=p, bp_method=ref_method, max_iterations=T, iter_per_check=T)
                 if ref_method == 1:
                     opts["scale_factor"] = 1.0
                 ref_batch = reference_decoder(H, bp_batch_size=BATCH, **opts)
                 if ref_batch is None:
                     have_ref = False
-                    continue
+                    break
                 ref_single = reference_decoder(H, **opts)
                 ref_batch.decode_batch(s_list)
                 rows["reference"][0].append(best_of(lambda: ref_batch.decode_batch(s_list)))
                 rows["reference"][1].append(median_single(ref_single.decode, s_list[:SINGLE_SHOTS]))
+                del ref_batch, ref_single
+                gc.collect()
             for who in ("ours", "reference"):
                 if who == "reference" and not have_ref:
                     print("  reference: cudaq-qec not installed")

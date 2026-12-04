@@ -1,5 +1,6 @@
 #include "osd.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numeric>
 
@@ -146,8 +147,48 @@ void Osd::decode(const uint8_t *syndrome, const double *llr, uint8_t *errors) co
       }
     } else {
       // Every single flip, then every pair among the first t columns.
+      //
+      // Screening: flipping free column f toggles the pivot bits where the
+      // reduced column has ones, so its cost is
+      //   base + wn[f] + sum over those rows of (base bit ? -wp : +wp).
+      // These sums for all f come from one pass over the rows (cheap,
+      // sequential) instead of extracting every column. A candidate is then
+      // scored exactly, in the original order and with the original
+      // summation, only if the estimate could beat the best so far, so the
+      // result is identical to scoring every candidate.
+      std::vector<double> signed_w(rank);
+      double scale = std::fabs(best_cost);
+      for (int i = 0; i < rank; ++i) {
+        const bool on = (base[i >> 6] >> (i & 63)) & 1;
+        signed_w[i] = on ? -wp[i] : wp[i];
+        scale += std::fabs(wp[i]);
+      }
+      double wn_max = 0.0;
+      for (int f = 0; f < k; ++f)
+        wn_max = std::max(wn_max, std::fabs(wn[f]));
+      const double tol = 1e-9 * (scale + 2.0 * wn_max) + 1e-300;
+
+      std::vector<int> free_index(n, -1);
+      for (int f = 0; f < k; ++f)
+        free_index[nonpiv[f]] = f;
+      std::vector<double> delta(k, 0.0);
+      for (int i = 0; i < rank; ++i) {
+        const uint64_t *row = &A[size_t(i) * W];
+        const double sw = signed_w[i];
+        for (int w = 0; w < W; ++w) {
+          for (uint64_t bits = row[w]; bits; bits &= bits - 1) {
+            const int j = w * 64 + ctz64(bits);
+            if (j < n && free_index[j] >= 0)
+              delta[free_index[j]] += sw;
+          }
+        }
+      }
+      const double base_cost = best_cost;
+
       std::vector<uint64_t> tmp(RW);
       for (int f = 0; f < k; ++f) {
+        if (base_cost + wn[f] + delta[f] > best_cost + tol)
+          continue;
         const uint64_t *c;
         if (f < t) {
           c = &cols[size_t(f) * RW];
@@ -167,6 +208,15 @@ void Osd::decode(const uint8_t *syndrome, const double *llr, uint8_t *errors) co
       for (int a = 0; a < t; ++a)
         for (int b = a + 1; b < t; ++b) {
           const uint64_t *ca = &cols[size_t(a) * RW], *cb = &cols[size_t(b) * RW];
+          // Rows where both columns have ones are toggled twice: no change.
+          double overlap = 0.0;
+          for (int w = 0; w < RW; ++w)
+            for (uint64_t bits = ca[w] & cb[w]; bits; bits &= bits - 1)
+              overlap += signed_w[w * 64 + ctz64(bits)];
+          const double estimate =
+              base_cost + wn[a] + wn[b] + delta[a] + delta[b] - 2.0 * overlap;
+          if (estimate > best_cost + tol)
+            continue;
           for (int w = 0; w < RW; ++w)
             cur[w] = base[w] ^ ca[w] ^ cb[w];
           const double c_total = cost(cur.data(), wn[a] + wn[b], best_cost);

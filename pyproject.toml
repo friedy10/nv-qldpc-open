@@ -1,0 +1,40 @@
+[build-system]
+requires = ["scikit-build-core>=0.9"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "nv-qldpc-open"
+version = "0.2.0"
+description = "Open-source GPU BP+OSD and Relay-BP decoder for quantum LDPC codes, with real-time streaming; same results as NVIDIA's nv-qldpc-decoder"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Friedrich Doku" }]
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+keywords = ["quantum error correction", "qldpc", "belief propagation", "osd", "relay-bp", "cuda", "decoder"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Environment :: GPU :: NVIDIA CUDA",
+]
+
+[project.optional-dependencies]
+yaml = ["pyyaml"]       # configure_decoders_from_str / _from_file
+test = ["pyyaml", "stim"]
+
+[project.urls]
+Homepage = "https://github.com/friedy10/nv-qldpc-open"
+
+[tool.scikit-build]
+cmake.version = ">=3.18"
+# CMake installs the package (Python files and the library built for this
+# platform), so stale libraries from a local build never reach the wheel.
+wheel.packages = []
+sdist.exclude = ["build", "python/qldpc/*.so", "python/qldpc/*.dylib", "python/qldpc/__pycache__",
+                 ".cache", ".venv*"]
+
+[tool.scikit-build.cmake.define]
+# AUTO: the CUDA backend is built when nvcc is found (set CUDACXX or put it on PATH).
+QLDPC_CUDA = { env = "QLDPC_CUDA", default = "AUTO" }

@@ -1,0 +1,109 @@
+{
+ "p": 0.003,
+ "gamma_dist": [
+  -0.24,
+  0.66
+ ],
+ "rows": [
+  {
+   "code": "Bring [[30,8,3]], 3 rounds",
+   "setting": "pre 80, 100 legs, stop at 5",
+   "shots": 2000,
+   "detectors": 72,
+   "mechanisms": 1680,
+   "ours_failures": 81,
+   "ref_failures": [
+    80,
+    81
+   ],
+   "ours_converged": 1.0,
+   "ref_vs_ref": 0.0075,
+   "ours_vs_ref": 0.0105,
+   "ours_single_us": [
+    214.10314366221428,
+    3512.3642347753007
+   ],
+   "ref_single_us": [
+    180.58717250823975,
+    2078.7192089483133
+   ],
+   "ref_batch_ms_per_shot": 0.029753518756479025,
+   "ours_batch_ms_per_shot": 0.014261665754020214
+  },
+  {
+   "code": "Bring [[30,8,3]], 3 rounds",
+   "setting": "pre 80, 20 legs, first",
+   "shots": 2000,
+   "detectors": 72,
+   "mechanisms": 1680,
+   "ours_failures": 92,
+   "ref_failures": [
+    93,
+    92
+   ],
+   "ours_converged": 1.0,
+   "ref_vs_ref": 0.004,
+   "ours_vs_ref": 0.007,
+   "ours_single_us": [
+    81.85277692973614,
+    1289.3341714516273
+   ],
+   "ref_single_us": [
+    88.3971806615591,
+    922.1290796995162
+   ],
+   "ref_batch_ms_per_shot": 0.012113954871892929,
+   "ours_batch_ms_per_shot": 0.004909688141196966
+  },
+  {
+   "code": "BB [[72,12,6]], 6 rounds",
+   "setting": "pre 80, 100 legs, stop at 5",
+   "shots": 2000,
+   "detectors": 432,
+   "mechanisms": 15840,
+   "ours_failures": 10,
+   "ref_failures": [
+    9,
+    13
+   ],
+   "ours_converged": 1.0,
+   "ref_vs_ref": 0.4435,
+   "ours_vs_ref": 0.4535,
+   "ours_single_us": [
+    3121.1129389703274,
+    17803.35990246385
+   ],
+   "ref_single_us": [
+    3371.290862560272,
+    20798.537991940964
+   ],
+   "ref_batch_ms_per_shot": 1.8748016748577356,
+   "ours_batch_ms_per_shot": 2.069676259998232
+  },
+  {
+   "code": "BB [[72,12,6]], 6 rounds",
+   "setting": "pre 80, 20 legs, first",
+   "shots": 2000,
+   "detectors": 432,
+   "mechanisms": 15840,
+   "ours_failures": 20,
+   "ref_failures": [
+    21,
+    19
+   ],
+   "ours_converged": 0.999,
+   "ref_vs_ref": 0.378,
+   "ours_vs_ref": 0.3815,
+   "ours_single_us": [
+    921.397702768445,
+    7709.282995201632
+   ],
+   "ref_single_us": [
+    1075.0091169029474,
+    5596.247883513569
+   ],
+   "ref_batch_ms_per_shot": 0.6719240881502628,
+   "ours_batch_ms_per_shot": 0.6241094581782818
+  }
+ ]
+}

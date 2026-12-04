@@ -1,5 +1,6 @@
 #pragma once
 #include "graph.h"
+#include "relay.h"
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -16,6 +17,25 @@ public:
 
   // Decodes `batch` (<= max_batch) syndromes of m bytes each. `hard` gets
   // batch*n decided bits, `posterior` (optional) batch*n LLRs.
+  void decode(const uint8_t *syndromes, size_t batch, uint8_t *hard, uint8_t *converged,
+              int32_t *iterations, double *posterior);
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Memory BP / Relay-BP on the GPU, one block per syndrome. Same results as
+// relay_decode_cpu, shot for shot.
+class CudaRelay {
+public:
+  CudaRelay(const Graph &g, const std::vector<double> &prior, const RelayParams &p,
+            const std::vector<double> &gammas, size_t max_batch);
+  ~CudaRelay();
+
+  size_t max_batch() const;
+
+  // `posterior` (optional) receives the output marginals (batch*n).
   void decode(const uint8_t *syndromes, size_t batch, uint8_t *hard, uint8_t *converged,
               int32_t *iterations, double *posterior);
 

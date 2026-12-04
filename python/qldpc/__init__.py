@@ -7,11 +7,13 @@ from collections import namedtuple
 
 import numpy as np
 
-__all__ = ["Decoder", "DecodeResult", "cuda_available"]
+__version__ = "0.2.0"
+__all__ = ["Decoder", "DecodeResult", "cuda_available", "relay_gammas", "stream"]
 
 DecodeResult = namedtuple("DecodeResult", ["errors", "converged", "iterations"])
 
-_BP_METHODS = {"sum_product": 0, "min_sum": 1}
+_BP_METHODS = {"sum_product": 0, "min_sum": 1, "min_sum_mem": 2, "min_sum_dmem": 3}
+_RELAY_STOP = {"All": 0, "FirstConv": 1, "NConv": 2}
 _OSD_METHODS = {"osd0": 0, "exhaustive": 1, "combination_sweep": 2}
 _DEVICES = {"cpu": 0, "cuda": 1}
 
@@ -31,6 +33,19 @@ class _Config(ctypes.Structure):
         ("device", ctypes.c_int),
         ("batch_size", ctypes.c_int),
         ("num_threads", ctypes.c_int),
+        ("gamma0", ctypes.c_double),
+        ("has_gamma_dist", ctypes.c_int),
+        ("gamma_dist_min", ctypes.c_double),
+        ("gamma_dist_max", ctypes.c_double),
+        ("explicit_gammas", ctypes.POINTER(ctypes.c_double)),
+        ("explicit_gamma_rows", ctypes.c_int),
+        ("composition", ctypes.c_int),
+        ("relay_pre_iter", ctypes.c_int),
+        ("relay_num_sets", ctypes.c_int),
+        ("relay_stop", ctypes.c_int),
+        ("relay_stop_nconv", ctypes.c_int),
+        ("bp_seed", ctypes.c_uint64),
+        ("deterministic", ctypes.c_int),
     ]
 
 
@@ -67,9 +82,54 @@ def _choice(table, value, what):
         raise ValueError(f"{what} must be one of {sorted(table)}, got {value!r}") from None
 
 
+def relay_gammas(seed, gamma_dist, count):
+    """The per-variable gammas drawn for gamma_dist with bp_seed=seed."""
+    out = np.zeros(count, dtype=np.float64)
+    _lib.qldpc_relay_gammas.argtypes = [ctypes.c_uint64, ctypes.c_double, ctypes.c_double,
+                                        ctypes.c_size_t, ctypes.POINTER(ctypes.c_double)]
+    _lib.qldpc_relay_gammas.restype = None
+    _lib.qldpc_relay_gammas(int(seed) & 0xFFFFFFFFFFFFFFFF, float(gamma_dist[0]),
+                            float(gamma_dist[1]), count,
+                            out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+    return out
+
+
 def cuda_available():
     """True when the library was built with CUDA and a device is visible."""
     return bool(_lib.qldpc_cuda_available())
+
+
+def _memory_settings(cfg, n, gamma0, gamma_dist, explicit_gammas, composition,
+                     srelay_config, bp_seed):
+    """Fills the memory-BP / Relay-BP fields; returns arrays that must stay alive."""
+    if gamma0 is not None:
+        cfg.gamma0 = float(gamma0)
+    if gamma_dist is not None:
+        if len(gamma_dist) != 2:
+            raise ValueError("gamma_dist must be [min, max]")
+        cfg.has_gamma_dist = 1
+        cfg.gamma_dist_min, cfg.gamma_dist_max = (float(x) for x in gamma_dist)
+    keep = None
+    if explicit_gammas is not None:
+        keep = np.ascontiguousarray(explicit_gammas, dtype=np.float64)
+        if keep.ndim == 1:
+            keep = keep[None, :]
+        if keep.ndim != 2 or keep.shape[1] != n:
+            raise ValueError("explicit_gammas must be rows of one entry per column of H")
+        cfg.explicit_gammas = keep.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+        cfg.explicit_gamma_rows = keep.shape[0]
+    cfg.composition = int(composition)
+    if srelay_config is not None:
+        unknown = set(srelay_config) - {"pre_iter", "num_sets", "stopping_criterion", "stop_nconv"}
+        if unknown:
+            raise ValueError(f"unknown srelay_config keys: {sorted(unknown)}")
+        cfg.relay_pre_iter = int(srelay_config.get("pre_iter", 0))
+        cfg.relay_num_sets = int(srelay_config.get("num_sets", 1))
+        cfg.relay_stop = _choice(_RELAY_STOP, srelay_config.get("stopping_criterion", "All"),
+                                 "stopping_criterion")
+        cfg.relay_stop_nconv = int(srelay_config.get("stop_nconv", 1))
+    cfg.bp_seed = int(bp_seed) & 0xFFFFFFFFFFFFFFFF
+    return keep
 
 
 class Decoder:
@@ -81,7 +141,8 @@ class Decoder:
     def __init__(self, H, *, error_rate=0.001, error_rate_vec=None, max_iterations=30,
                  iter_per_check=1, bp_method="sum_product", scale_factor=1.0, clip_value=0.0,
                  use_osd=False, osd_method="osd0", osd_order=0, device="cpu", batch_size=0,
-                 num_threads=0):
+                 num_threads=0, gamma0=None, gamma_dist=None, explicit_gammas=None,
+                 composition=0, srelay_config=None, bp_seed=42, deterministic=True):
         H = np.ascontiguousarray(np.asarray(H) != 0, dtype=np.uint8)
         if H.ndim != 2:
             raise ValueError("H must be a 2-D array")
@@ -108,6 +169,9 @@ class Decoder:
         cfg.device = _choice(_DEVICES, device, "device")
         cfg.batch_size = batch_size
         cfg.num_threads = num_threads
+        cfg.deterministic = int(bool(deterministic))
+        self._keep = _memory_settings(cfg, self.num_bits, gamma0, gamma_dist, explicit_gammas,
+                                      composition, srelay_config, bp_seed)
 
         self._handle = _lib.qldpc_create(_u8(H), self.num_checks, self.num_bits,
                                          ctypes.byref(cfg))
@@ -139,3 +203,6 @@ class Decoder:
         """Decode one syndrome of length m."""
         r = self.decode_batch(np.asarray(syndrome)[None, :])
         return DecodeResult(r.errors[0], bool(r.converged[0]), int(r.iterations[0]))
+
+
+from . import stream  # noqa: E402  (needs the definitions above)
