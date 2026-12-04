@@ -1,8 +1,8 @@
 # Usage
 
-Examples for Python, C++ and C, and every option.
+[← Back to the README](../README.md)
 
-[← back to the README](../README.md)
+Examples in Python, C++ and C, followed by a list of every option.
 
 ## Examples
 
@@ -41,8 +41,9 @@ print("mean iterations:", result.iterations.mean())
 
 ### BP with OSD post-processing
 
-BP does not always converge. With `use_osd=True`, every syndrome BP fails on
-is handed to OSD, which always returns an error consistent with the syndrome.
+BP doesn't always find an answer. With `use_osd=True`, any syndrome BP can't
+solve is passed to OSD, which always returns an error that matches the
+syndrome.
 
 ```python
 decoder = qldpc.Decoder(H, error_rate=p, bp_method="min_sum", max_iterations=20,
@@ -54,7 +55,7 @@ assert ((result.errors @ H.T) % 2 == syndromes).all()
 print("decoded by BP alone:", result.converged.mean())
 ```
 
-`osd_method` is `"osd0"`, `"exhaustive"` or `"combination_sweep"`.
+`osd_method` can be `"osd0"`, `"exhaustive"` or `"combination_sweep"`.
 
 ### Per-bit error rates
 
@@ -206,28 +207,29 @@ The streaming functions are `qldpc_configure_decoders`,
 
 ## Options
 
-| Option | Default | Meaning |
+| Option | Default | What it does |
 |---|---|---|
-| `error_rate` | 0.001 | prior error probability of every bit |
-| `error_rate_vec` | none | per-bit priors, overriding `error_rate` |
-| `max_iterations` | 30 | BP iteration cap |
-| `iter_per_check` | 1 | test for convergence every this many iterations |
-| `bp_method` | `sum_product` | or `min_sum`, `min_sum_mem`, `min_sum_dmem` |
-| `scale_factor` | 1.0 | min-sum scale; 0 uses `1 - 2^-(iteration+1)` |
-| `clip_value` | 0 | clip messages to `[-c, c]`; 0 disables |
-| `use_osd` | false | run OSD when BP does not converge |
-| `osd_method` | `osd0` | or `exhaustive`, `combination_sweep` |
-| `osd_order` | 0 | columns searched by the higher-order methods (exhaustive: at most 24) |
-| `device` | `cpu` | or `cuda` |
-| `batch_size` | 0 | syndromes per GPU launch; 0 picks from a 1 GB message budget |
-| `num_threads` | 0 | CPU threads for BP and OSD; 0 uses all cores |
-| `gamma0`, `gamma_dist`, `explicit_gammas` | none | memory strengths for `min_sum_mem` / `min_sum_dmem` |
-| `composition` | 0 | 1: Relay-BP |
-| `srelay_config` | none | `pre_iter`, `num_sets`, `stopping_criterion` (`All`, `FirstConv`, `NConv`), `stop_nconv` |
-| `bp_seed` | 42 | seeds the generator for `gamma_dist` |
-| `deterministic` | true | memory BP / Relay-BP on the GPU: sum in a fixed order (false: floating-point atomics, not reproducible) |
+| `error_rate` | 0.001 | The chance that each bit has an error. |
+| `error_rate_vec` | none | A separate error chance for each bit. Overrides `error_rate`. |
+| `max_iterations` | 30 | The most BP iterations to run. |
+| `iter_per_check` | 1 | How often (in iterations) to check whether BP has found an answer. |
+| `bp_method` | `sum_product` | Also `min_sum`, `min_sum_mem` or `min_sum_dmem` (memory BP). |
+| `scale_factor` | 1.0 | Scaling for min-sum. 0 means it changes each iteration: `1 - 2^-(iteration+1)`. |
+| `clip_value` | 0 | Limits messages to `[-c, c]`. 0 turns this off. |
+| `use_osd` | false | Run OSD when BP doesn't find an answer. |
+| `osd_method` | `osd0` | Also `exhaustive` or `combination_sweep`. |
+| `osd_order` | 0 | How many extra columns the higher-order OSD methods search. At most 24 for `exhaustive`. |
+| `device` | `cpu` | Or `cuda`. |
+| `batch_size` | 0 | Syndromes per GPU launch. 0 picks a size automatically. |
+| `num_threads` | 0 | CPU threads to use. 0 uses all cores. |
+| `gamma0`, `gamma_dist`, `explicit_gammas` | none | Memory strengths for memory BP and Relay-BP. See [relay-bp.md](relay-bp.md). |
+| `composition` | 0 | Set to 1 for Relay-BP. |
+| `srelay_config` | none | Relay-BP settings: `pre_iter`, `num_sets`, `stopping_criterion` (`All`, `FirstConv` or `NConv`) and `stop_nconv`. |
+| `bp_seed` | 42 | Seed for the random memory strengths. |
+| `deterministic` | true | Memory BP and Relay-BP on the GPU: give the same answer every run. `false` is NVIDIA's approach, which isn't reproducible. |
 
-Streaming decoders take the same settings under CUDA-Q QEC's names in
-`decoder_custom_args` (`bp_method` 0/1, `osd_method` 1/2/3 for OSD-0,
-exhaustive and combination sweep, and so on). `configure_decoders` also takes
-`device`, `async_decode` (default true) and `spin_us` (default 200).
+For streaming decoders, use the same settings with CUDA-Q QEC's names and
+values inside `decoder_custom_args`. For example, `bp_method` is a number
+there (0 to 3), and `osd_method` is 1, 2 or 3 for OSD-0, exhaustive and
+combination sweep. `configure_decoders` also takes `device`, `async_decode`
+(default true) and `spin_us` (default 200).

@@ -1,64 +1,28 @@
-# Results and methodology
+# Results
 
-All comparisons are against `cudaq-qec` 0.6.0 on one NVIDIA A30X GPU, with both decoders given the same shots. The raw numbers behind every table and figure are in [`benchmarks/results/`](../benchmarks/results/).
+[← Back to the README](../README.md)
 
-[← back to the README](../README.md)
+Everything here compares this library with NVIDIA's `nv-qldpc-decoder` from
+`cudaq-qec` 0.6.0, on one NVIDIA A30X. Both decoders always get the same shots.
+The raw numbers behind every table and chart are in
+[`benchmarks/results/`](../benchmarks/results/), and the commands to rerun
+them are at the [end of this page](#reproducing).
 
-## What was tested, and what was not
-
-- **Tested:** both BP methods, OSD-0 and combination-sweep OSD (orders 10 to
-  300), on Bring's code [[30,8,3]], surface codes from d = 3 to 31 and the
-  [[72,12,6]] and [[144,12,12]] bivariate bicycle codes, under code-capacity
-  and circuit-level noise; over 4 million decodes in total, 120,000 shots of
-  them streamed through each stack. Exhaustive OSD was compared only on small surface codes.
-- **Streaming:** checked against CUDA-Q QEC's own streaming layer, called in
-  the same process with the same configuration file. With BP only, the
-  corrections agree on every shot.
-- **Cross-checked:** on 300 circuit-level shots, Roffe's open-source
-  [`ldpc`](https://github.com/quantumgizmos/ldpc) BP+OSD failed on exactly the
-  same shots as this library.
-- **Not tested:** Quantinuum's circuits themselves (the streaming benchmark
-  is a memory experiment on the same code with the same decoder settings),
-  their Grace Hopper machine and low-latency link, GPUs other than the A30X,
-  codes larger than 1,728 × 67,104, and memory use.
-- **Bicycle-code circuits are not the optimised ones.** They use a simple
-  sequential schedule, so their absolute error rates are worse than published
-  results. They are a fair test of the two decoders, not of the codes.
-- **Missing features:** the reference's LLR-history output and OSD
-  early-exit option, single-precision (`proc_float="fp32"`) processing, the
-  other streaming decoder types (look-up tables, sliding window, TensorRT),
-  and use as a `cudaq-qec` plugin.
-
-## Check it yourself
-
-```sh
-cmake -S . -B build && cmake --build build -j
-python3 tests/test_decoder.py && python3 tests/test_stream.py   # NumPy only; both backends
-python3 tests/compare_cudaq.py          # BP/OSD against the reference; needs cudaq-qec and a GPU
-python3 tests/compare_cudaq_stream.py   # streaming against CUDA-Q QEC's; also needs stim
-python3 benchmarks/realtime.py 500      # quick streaming latency run; needs stim
-```
-
-The benchmarks print the reference's results next to ours when `cudaq-qec`
-is installed, and ours alone otherwise. [Reproducing](#reproducing) lists the
-full commands.
-
-## Streaming latency
+## Real-time decoding
 
 ![Real-time decoding latency on Bring's code, times faster than NVIDIA's stack](figures/realtime_latency.png)
 
-Bring's code [[30,8,3]] (the {5,5} tiling of a genus-4 surface, built as the
-great dodecahedron) in a Z-basis memory experiment simulated with Stim, with
-the noise model of the circuit-level runs below. Each shot is streamed as on
-hardware: one `enqueue_syndromes` call per round of 24 ancilla measurements,
-one for the 30 data measurements, then `get_corrections`. Latency runs from
-the last `enqueue_syndromes` call to `get_corrections` returning: forming
-detectors, BP+OSD and folding the result into the observables. Both stacks
-are driven in-process through `ctypes` with the same buffers, from the same
-CUDA-Q QEC configuration file. The rows are the settings in Table VI of the
-paper; 5,000 shots each.
+This test uses Bring's code [[30,8,3]], the code from Quantinuum's Helios
+experiment. We simulate a memory experiment in Stim and stream each shot the
+way real hardware would: one `enqueue_syndromes` call per round of 24 ancilla
+measurements, one for the 30 data qubits, then `get_corrections`. Latency is
+the time from the last measurement arriving to the correction coming back.
 
-Milliseconds, nv-qldpc-open (GPU) / CUDA-Q QEC 0.6, at p = 0.002:
+Both libraries run in the same process, read the same config file and get the
+same shots. Each row is one of the decoder settings Quantinuum used (Table VI
+of their paper), with 5,000 shots each.
+
+Times in milliseconds at p = 0.002, ours / NVIDIA's:
 
 | Rounds (detectors × mechanisms) | BP+OSD settings | Median | 99th percentile | Failures |
 |---|---|---|---|---|
@@ -75,31 +39,33 @@ Milliseconds, nv-qldpc-open (GPU) / CUDA-Q QEC 0.6, at p = 0.002:
 | 9 (216 × 6234) | min-sum 0.5, 49 it, OSD-CS 10 | 1.91 / 8.85 | 2.02 / 9.32 | 155 / 154 |
 | 9 (216 × 6234) | min-sum 0.5, 49 it, OSD-CS 300 | 2.32 / 10.9 | 2.67 / 13.7 | 149 / 147 |
 
-At p = 0.001 and 0.004 (3 rounds) every row is also faster, by 1.85–3.7× at
-the median and 2.4–4.3× at the 99th percentile; over all 24 rows (120,000
-shots) there are 3,398 failures with this library and 3,411 with the
-reference. Our CPU backend, async mode and the full results are in
-`benchmarks/results/realtime.json`; async mode is within a few
-microseconds of the synchronous call on most rows and at most 56 µs (5%)
-slower.
+At p = 0.001 and 0.004 we're also faster in every row: 1.85–3.7× at the
+median and 2.4–4.3× at the 99th percentile. Across all 24 rows (120,000 shots)
+there were 3,398 logical failures with this library and 3,411 with NVIDIA's.
 
-Configuration files written by CUDA-Q QEC's `to_yaml_str()` keep only 6
-significant digits of each prior. Both stacks read the same file here, so
-both decode the same, rounded problem.
+The async mode is within a few microseconds of the normal mode in most rows,
+and at most 56 µs (5%) slower. Our CPU results are in
+`benchmarks/results/realtime.json` too.
+
+One thing to know if you use CUDA-Q QEC's config files: its YAML writer only
+keeps 6 significant digits of each error probability. In these tests both
+libraries read the same file, so they decode the same (rounded) problem.
 
 ## Accuracy
 
-**Circuit-level noise.** Memory experiments simulated with
-[Stim](https://github.com/quantumlib/Stim) and decoded on their detector error
-models: rotated surface codes at d = 3, 5, 7 (d rounds, Stim's built-in
-circuits) and the [[72,12,6]] and [[144,12,12]] bicycle codes (6 and 12
-rounds). Both families use the same noise at strength p: depolarizing after
-every gate, flips after reset and before measurement, and depolarizing on data
-qubits each round. Min-sum BP (scale 0.625, 50 iterations) with OSD.
+### Circuit-level noise
+
+We simulated memory experiments in [Stim](https://github.com/quantumlib/Stim)
+and decoded their detector error models: rotated surface codes at distance 3,
+5 and 7 (with d rounds), and the [[72,12,6]] and [[144,12,12]] bicycle codes
+(6 and 12 rounds). The noise is the same for all of them: depolarizing noise
+after every gate and on the data qubits at the start of each round, and bit
+flips after resets and before measurements. The
+decoder is min-sum BP (scale 0.625, 50 iterations) followed by OSD.
 
 ![Logical error rate under circuit-level noise for both decoders](figures/circuit_level.png)
 
-Failures over the whole run, nv-qldpc-open / reference:
+Logical failures, ours / NVIDIA's:
 
 | Code | Shots | OSD | p = 0.0005 | p = 0.001 | p = 0.002 | p = 0.003 |
 |---|---|---|---|---|---|---|
@@ -114,13 +80,17 @@ Failures over the whole run, nv-qldpc-open / reference:
 | [[144,12,12]] | 5,000 | OSD-0 | 0 / 0 | 10 / 10 | 152 / 152 | 1060 / 1060 |
 | [[144,12,12]] | 5,000 | CS(10) | 0 / 0 | 2 / 2 | 57 / 57 | 647 / 648 |
 
-Where the two OSDs return different errors, they almost always cost the
-same; when they don't, ours is cheaper under the exact weight
-`log((1-p)/p)` and the reference's under `-log p`, the score it ranks by.
-Neither is consistently luckier.
+When the two OSD steps pick different errors, those errors almost always have
+the same weight, and neither decoder comes out ahead overall.
 
-**Code-capacity noise.** The [[144,12,12]] code under independent Z errors,
-200,000 shots per point.
+The bicycle-code circuits use a simple measurement schedule, not the
+optimised one from the literature, so their error rates are worse than
+published numbers. That doesn't matter for comparing two decoders on the same
+circuits.
+
+### Code-capacity noise
+
+The [[144,12,12]] code with independent Z errors, 200,000 shots per point.
 
 ![Logical error rate of the [[144,12,12]] code for both decoders](figures/logical_error_rate.png)
 
@@ -139,15 +109,16 @@ Neither is consistently luckier.
 | 0.10 | BP + OSD-0 | 65.40% | 65.40% | 0 / 0 |
 | 0.10 | BP + OSD-CS(10) | 56.92% | 56.92% | 5 / 13 |
 
-The reference's own OSD results vary by a few shots between runs, so
-differences of this size are within its run-to-run variation.
+NVIDIA's OSD results themselves vary by a few shots between runs, so
+differences this small are within its own run-to-run variation.
 
 ## GPU speed
 
-Each decoder runs a fixed number of BP iterations (1, 10, 20, 40) and a line
-is fitted to decode time. The slope is GPU work per iteration; the intercept
-is fixed per-call cost. Comparing slopes keeps the two Python APIs' different
-overheads out of the result.
+To measure the GPU work alone, we run each decoder for a fixed number of BP
+iterations (1, 10, 20 and 40), and fit a line through the times. The slope is
+the cost of one iteration; the intercept is the fixed overhead of each call.
+Comparing slopes means the two libraries' different Python overheads don't
+affect the result.
 
 ![GPU time per BP iteration for a batch of 10,000 syndromes](figures/speed_batch.png)
 
@@ -164,14 +135,14 @@ overheads out of the result.
 
 ## End-to-end speed
 
-Whole `decode_batch` calls on the circuit-level problems at p = 0.001,
-including BP on the GPU, OSD on the CPU and Python conversion.
+These are whole `decode_batch` calls on the circuit-level problems at
+p = 0.001, including BP on the GPU, OSD on the CPU and the Python overhead.
 
-These timings are from a run made before the latest GPU changes (wider
-check groups made batched min-sum on [[72,12,6]]'s error model about 40%
-faster since), and other work on the shared machine overlapped its last
-[[144,12,12]] rows, which may have slowed the reference there. A clean
-re-run is pending; the failure counts above are unaffected.
+These numbers are a bit out of date. They were measured before the latest GPU
+changes, which made batched min-sum on the [[72,12,6]] problem about 40%
+faster. Other work on the shared machine also overlapped the last
+[[144,12,12]] rows and may have slowed NVIDIA's decoder there. A clean rerun is
+still to do. The failure counts above aren't affected.
 
 ![Decode time per shot under circuit-level noise](figures/circuit_level_time.png)
 
@@ -190,20 +161,55 @@ re-run is pending; the failure counts above are unaffected.
 
 ## Relay-BP
 
-Accuracy, speed and the determinism comparison are in [relay-bp.md](relay-bp.md).
+See [relay-bp.md](relay-bp.md).
+
+## What was and wasn't tested
+
+Tested:
+
+- Sum-product and min-sum BP, OSD-0 and combination-sweep OSD (orders 10 to
+  300), memory BP and Relay-BP.
+- Bring's code, surface codes from distance 3 to 31, and the [[72,12,6]] and
+  [[144,12,12]] bicycle codes, under both code-capacity and circuit-level
+  noise. Over 4 million decodes in total.
+- Exhaustive OSD, but only on small surface codes.
+- The streaming interface against CUDA-Q QEC's own. With plain BP, the
+  corrections match on every shot.
+- A cross-check against Joschka Roffe's
+  [`ldpc`](https://github.com/quantumgizmos/ldpc) library: on 300 circuit-level
+  shots, both failed on exactly the same shots.
+
+Not tested:
+
+- Quantinuum's actual circuits, their Grace Hopper hardware, or their
+  low-latency link.
+- Any GPU other than the A30X.
+- Codes larger than 1,728 × 67,104.
+- Memory use.
+
+Not implemented: NVIDIA's LLR-history output and OSD early-exit option,
+single-precision mode, the other streaming decoder types (lookup table,
+sliding window, TensorRT), and use as a `cudaq-qec` plugin.
 
 ## Reproducing
 
 ```sh
-python3 benchmarks/realtime.py 5000 benchmarks/results/realtime.json             # needs stim
-python3 benchmarks/relay.py 2000 benchmarks/results/relay.json                   # needs stim, cudaq-qec
-python3 benchmarks/circuit_level.py 5000 benchmarks/results/circuit_level.json   # needs stim
+python3 tests/test_decoder.py            # NumPy only; tests CPU and GPU
+python3 tests/test_stream.py
+python3 tests/compare_cudaq.py           # needs cudaq-qec and a GPU
+python3 tests/compare_cudaq_stream.py    # also needs stim
+
+python3 benchmarks/realtime.py 5000 benchmarks/results/realtime.json
+python3 benchmarks/relay.py 2000 benchmarks/results/relay.json
+python3 benchmarks/circuit_level.py 5000 benchmarks/results/circuit_level.json
 python3 benchmarks/logical_error_rate.py 200000 cuda benchmarks/results/logical_error_rate.json
 python3 benchmarks/speed.py benchmarks/results/speed.json
-python3 benchmarks/plot.py      # needs matplotlib; redraws docs/figures/ from the JSON
+python3 benchmarks/plot.py               # redraws the charts from the JSON files
 ```
 
-The raw results behind every table and figure are in `benchmarks/results/`.
-The machine used is shared; `speed.py` measures our decoder before the
-reference's for each setting, because the reference's objects were seen to
-slow the next measurement.
+Most benchmarks need Stim. When `cudaq-qec` is installed they print NVIDIA's
+results next to ours; otherwise just ours.
+
+The test machine was shared, so `speed.py` measures our decoder first and
+NVIDIA's second for each setting. Leftover objects from NVIDIA's decoder were
+seen to slow down whatever ran next.

@@ -1,54 +1,75 @@
 # Memory BP and Relay-BP
 
-Relay-BP with the parameters and behaviour of `nv-qldpc-decoder` 0.6, but reproducible.
+[← Back to the README](../README.md)
 
-[← back to the README](../README.md)
+Relay-BP ([Müller et al., arXiv:2506.01779](https://arxiv.org/abs/2506.01779))
+is a version of BP that converges much more often on hard problems. It works
+in stages. First it runs memory BP, where each variable keeps part of its
+previous belief, for `pre_iter` iterations. Then it runs up to `num_sets`
+"legs". Each leg starts from where the last one ended, but with a different,
+random memory strength for each variable. Out of all the legs that converge,
+it keeps the most likely answer.
 
-`bp_method="min_sum_dmem", composition=1` is Relay-BP (Müller et al.,
-[arXiv:2506.01779](https://arxiv.org/abs/2506.01779)), with the parameters of
-CUDA-Q QEC's `nv-qldpc-decoder`: memory BP with a uniform `gamma0` for
-`pre_iter` iterations, then up to `num_sets` legs that each start from the
-previous leg's marginals with their own per-variable memory strengths, keeping
-the lowest-weight converged solution.
+The options are the same as `nv-qldpc-decoder`'s.
+
+## Example
 
 ```python
-decoder = qldpc.Decoder(H, error_rate_vec=priors, bp_method="min_sum_dmem", composition=1,
-                        gamma0=0.125, gamma_dist=[-0.24, 0.66], scale_factor=0.0,
-                        max_iterations=60, device="cuda",
+decoder = qldpc.Decoder(H, error_rate_vec=priors,
+                        bp_method="min_sum_dmem", composition=1,
+                        gamma0=0.125, gamma_dist=[-0.24, 0.66],
+                        scale_factor=0.0, max_iterations=60, device="cuda",
                         srelay_config={"pre_iter": 80, "num_sets": 100,
                                        "stopping_criterion": "NConv", "stop_nconv": 5})
 ```
 
-`bp_method="min_sum_mem"` (uniform `gamma0`) and `"min_sum_dmem"` with
-`composition=0` are plain memory BP. The per-variable strengths are drawn
-from `gamma_dist` with `std::mt19937_64` seeded with `bp_seed` (default 42),
-and the same seed gives the same strengths as `nv-qldpc-decoder`; `explicit_gammas` sets them directly and
-`qldpc.relay_gammas(seed, gamma_dist, count)` returns the generated ones.
+`stopping_criterion` can be `"FirstConv"` (stop at the first leg that
+converges), `"NConv"` (stop after `stop_nconv` legs converge) or `"All"`.
 
-**It is deterministic; the reference is not.** Run twice on the same shots,
-the reference's Relay-BP gives different answers: two runs on the same shots decode under 1% to about 45% of them
-differently (mostly equally likely errors, so failure counts hardly move).
-It can't be matched shot for shot, so it was compared against its own
-variation instead: on the same shots, this library differs from a reference
-run about as often as two reference runs differ from each other, at the same
-logical error rate.
+For plain memory BP without the legs, use `bp_method="min_sum_mem"` (the same
+memory strength `gamma0` everywhere) or `"min_sum_dmem"` with `composition=0`
+(a different strength per variable).
 
-Here each variable's total is summed in a fixed order, so results are
-reproducible and the CPU and GPU backends agree exactly. `deterministic=False`
-accumulates the totals with floating-point atomics instead (not
-reproducible); on the A30 it measured slower, so it is off by default.
+## Memory strengths
+
+The per-variable strengths are drawn at random from the range in
+`gamma_dist`, using `std::mt19937_64` seeded with `bp_seed` (42 by default).
+The same seed gives the same strengths as `nv-qldpc-decoder`. You can also set
+them yourself with `explicit_gammas`, and `qldpc.relay_gammas(seed,
+gamma_dist, count)` shows you the ones that would be drawn.
+
+## Same answer every run
+
+NVIDIA's Relay-BP doesn't give the same result twice. Run it twice on the
+same shots and it decodes anywhere from under 1% to about 45% of them
+differently. Most of those are different but equally likely errors, so the
+failure count barely changes, but it means you can't reproduce a result
+exactly.
+
+This library adds up each variable's messages in a fixed order, so you get
+the same answer every time, and the CPU and GPU give identical results. If you
+want NVIDIA's approach, `deterministic=False` sums with floating-point atomics
+instead. It isn't reproducible, and on the A30 it was also slower, so it's off
+by default.
+
+Because NVIDIA's version varies from run to run, we can't compare the two
+shot by shot. Instead we checked that ours disagrees with a NVIDIA run about
+as often as two NVIDIA runs disagree with each other, and that the failure
+counts match.
+
+## Results
+
+Circuit-level noise at p = 0.003, 2,000 shots, against `cudaq-qec` 0.6.
 
 ![Relay-BP speed against NVIDIA's](figures/relay.png)
 
-Circuit-level noise at p = 0.003, 2,000 shots, against `cudaq-qec` 0.6:
-
-| Code (detectors × mechanisms) | Settings | Failures (open / ref, ref) | Shots differing: ref vs ref / ours vs ref | One syndrome, median µs (open / ref) | Batch of 1,000, ms per shot (open / ref) |
+| Code (detectors × errors) | Settings | Failures: ours / NVIDIA (two runs) | Shots decoded differently: NVIDIA vs NVIDIA / ours vs NVIDIA | One syndrome, median µs: ours / NVIDIA | Batch of 1,000, ms per shot: ours / NVIDIA |
 |---|---|---|---|---|---|
 | Bring [[30,8,3]], 3 rounds (72 × 1680) | pre 80, 100 legs, stop at 5 | 81 / 80, 81 | 0.8% / 1.1% | 214 / 181 | 0.014 / 0.030 |
 | Bring [[30,8,3]], 3 rounds (72 × 1680) | pre 80, 20 legs, first | 92 / 93, 92 | 0.4% / 0.7% | 82 / 88 | 0.005 / 0.012 |
 | BB [[72,12,6]], 6 rounds (432 × 15840) | pre 80, 100 legs, stop at 5 | 10 / 9, 13 | 44.4% / 45.4% | 3121 / 3371 | 2.070 / 1.875 |
 | BB [[72,12,6]], 6 rounds (432 × 15840) | pre 80, 20 legs, first | 20 / 21, 19 | 37.8% / 38.1% | 921 / 1075 | 0.624 / 0.672 |
 
-Feeding the reference our generated strengths as `explicit_gammas` changes
-its results no more than rerunning it does, while a different seed changes
-about a fifth of them, which is how the generator was confirmed.
+To check the random strengths, we passed ours to NVIDIA's decoder as
+`explicit_gammas`. Its results changed no more than they do between ordinary
+reruns. A different seed, by contrast, changes about a fifth of them.
